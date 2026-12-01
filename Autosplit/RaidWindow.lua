@@ -4,7 +4,7 @@ local window, minimapButton
 local PositionMinimap
 local ICON = "Interface\\AddOns\\Autosplit\\Icon"
 local DEFAULT_MINIMAP_ANGLE = 220
-local WINDOW_WIDTH, AUTOSPLIT_HEIGHT, GENERAL_HEIGHT = 864, 686, 245
+local WINDOW_WIDTH, AUTOSPLIT_HEIGHT, GENERAL_HEIGHT = 864, 686, 337
 
 local function Text(parent, font, x, y, width, text)
     local label = parent:CreateFontString(nil, "OVERLAY", font)
@@ -210,6 +210,15 @@ local function RefreshGeneral()
     local visible = not giveaway.db.minimapHidden
     window.minimapVisibility:SetText(visible and "Hide minimap button" or "Show minimap button")
     if minimapButton then minimapButton:SetShown(visible) end
+    if Autosplit.SszorakStatus then
+        local enabled, shared = Autosplit.SszorakStatus()
+        window.sszorakEnabled:SetChecked(enabled)
+        window.sszorakOpen:SetEnabled(enabled or shared)
+    end
+end
+
+function Autosplit.RefreshSszorakSettings()
+    if window and window:IsShown() and window.section == "general" then RefreshGeneral() end
 end
 
 local function SelectSection(section)
@@ -260,7 +269,20 @@ local function CreateWindow()
     end)
     Text(general, "GameFontHighlightSmall", 20, -150, 780,
         "Drag the NE button around the minimap to move it. Type /netools to open NE Tools, even if the button is hidden.")
-    Text(general, "GameFontDisableSmall", 20, -178, 780, "Night Eternal Tools for World of Warcraft Retail")
+    if Autosplit.SszorakStatus then
+        local check = CreateFrame("CheckButton", nil, general, "UICheckButtonTemplate")
+        check:SetPoint("TOPLEFT", 14, -183)
+        window.sszorakEnabled = check
+        Text(general, "GameFontHighlight", 45, -190, 145, "Sszorak Map")
+        check:SetScript("OnClick", function(self)
+            Autosplit.SetSszorakEnabled(self:GetChecked())
+            RefreshGeneral()
+        end)
+        window.sszorakOpen = Button(general, "Open Map", 205, -184, 138, Autosplit.OpenSszorakMap)
+        Text(general, "GameFontHighlightSmall", 20, -220, 780,
+            "Arrange your raid before the pull, or view the layout shared by your raid leader.")
+    end
+    Text(general, "GameFontDisableSmall", 20, -263, 780, "Night Eternal Tools for World of Warcraft Retail")
 
     local panel = CreateFrame("Frame", nil, window)
     panel:SetPoint("TOPLEFT", 0, -36)

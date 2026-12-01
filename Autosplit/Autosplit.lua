@@ -313,5 +313,9 @@ SlashCmdList.AUTOSPLIT = function(command)
         engine:Cancel()
         return
     end
+    if command:lower():match("^%s*sszorak%s*$") and Autosplit.OpenSszorakMap then
+        Autosplit.OpenSszorakMap()
+        return
+    end
     if Autosplit.ToggleWindow then Autosplit.ToggleWindow() end
 end

@@ -16,3 +16,11 @@ Open with /netools, /as, or the NE minimap button. The General tab controls the 
 ## Build and test
 
 Run tools/New-Release.ps1 in PowerShell to create the installable archive in dist. From the Autosplit folder, the Lua 5.1 regression specs in ../tests exercise the splitting, raid, and UI logic with simulated inventory and trade events.
+
+## Sszorak Map
+
+Open **NE Tools → General → Sszorak Map** (off by default), or reopen it with **/netools sszorak**. This is an approximate assignment schematic, not a live player locator. The raid leader's current roster fills the numbered map spots; drag the class-colored markers to arrange them. Hover for the full character name. Use **Save Layout** to keep the layout for the same characters across normal reloads and logouts.
+
+Use **Share / Update** before the pull to save and send the complete layout to the current raid. Updated NE Tools clients get a local notice the first time and can view the shared layout with **/netools sszorak** without turning on editing. Your own spot has a gold outline and appears in the status line. The raid leader can send another update after adjusting spots or after members join; recipients cannot edit the leader's layout. No layout is sent automatically.
+
+Use **Unlock** to drag the title bar, **Lock** to keep it in place, and **Size** to adjust the window. Size and placement are saved per character.
