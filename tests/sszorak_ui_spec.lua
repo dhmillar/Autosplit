@@ -13,6 +13,8 @@ function Frame:Hide() self.shown = false; self:Fire("OnHide") end
 function Frame:IsShown() return self.shown end
 function Frame:SetPoint(...) self.point = {...} end
 function Frame:SetSize(w,h) self.w, self.h = w,h end
+function Frame:SetHeight(v) self.h = v end
+function Frame:GetFrameLevel() return 10 end
 function Frame:GetSize() return self.w, self.h end
 function Frame:GetWidth() return self.w end
 function Frame:GetHeight() return self.h end
@@ -32,7 +34,7 @@ function Frame:CreateTexture() return make("Texture", nil, self) end
 function Frame:CreateFontString() return make("FontString", nil, self) end
 function CreateFrame(kind, name, parent, template)
     local f = make(kind, name, parent)
-    if template == "BasicFrameTemplateWithInset" then f.TitleText = f:CreateFontString() end
+    if template == "BasicFrameTemplateWithInset" then f.TitleText = f:CreateFontString(); f.CloseButton = make("Button", nil, f) end
     return f
 end
 UIParent = make("Root")
@@ -48,7 +50,7 @@ C_ChatInfo = {RegisterAddonMessagePrefix=function(p) assert(p=="NET_SSZ1"); retu
 C_Timer = {After=function(_, f) timers[#timers+1] = f end}
 local guidA, guidB = "Player-1234-00000001", "Player-1235-00000002"
 local rows = {{guidA,"Leader","OtherRealm","HUNTER"},{guidB,"Member","HomeRealm","MAGE"}}
-local raid, leader, self, combat, secret = true, guidA, guidA, false, {}
+local raid, leader, self, combat, secret, assistant = true, guidA, guidA, false, {}, nil
 function IsInRaid() return raid end
 function GetNumGroupMembers() return #rows end
 function GetNormalizedRealmName() return "HomeRealm" end
@@ -56,12 +58,13 @@ function GetTime() return 10 end
 function InCombatLockdown() return combat end
 function issecretvalue(v) return v == secret end
 function UnitIsGroupLeader() return leader == self end
+function UnitIsGroupAssistant() return assistant == self end
 local function unit(u) return rows[tonumber(u:match("%d+"))] end
 function UnitGUID(u) if u == "player" then return self end; return unit(u)[1] end
 function UnitFullName(u) local r=unit(u); return r[2],r[3] end
 function GetRaidRosterInfo(i)
     local r=rows[i]
-    return r[2].."-"..r[3], r[1]==leader and 2 or 0, 1, 90, nil, r[4]
+    return r[2].."-"..r[3], r[1]==leader and 2 or (r[1]==assistant and 1 or 0), 1, 90, nil, r[4]
 end
 function GetCursorPosition() return 568, 511 end
 local function eq(a,b) assert(a==b,tostring(a).. " ~= "..tostring(b)) end
@@ -80,6 +83,11 @@ eq(NEToolsSszorakWindow,nil)
 addon.SetSszorakEnabled(true)
 local window = NEToolsSszorakWindow
 eq(window:IsShown(),true)
+eq(math.floor(window.w * window.scale + .5),174)
+eq(window.h,558)
+eq(find("Share / Update","Button"):IsShown(),false)
+find("Expand","Button"):Fire("OnClick")
+eq(window.scale,.9)
 local save = find("Save Layout","Button")
 local share = find("Share / Update","Button")
 eq(share.enabled,true)
@@ -115,7 +123,7 @@ eq(window.scale,1.05)
 find("Unlock","Button"):Fire("OnClick")
 eq(AutosplitCharDB.sszorak.unlocked,true)
 local grip
-for _, f in ipairs(frames) do if f.kind=="Frame" and f.parent==window and f.scripts.OnDragStart then grip=f end end
+for _, f in ipairs(frames) do if f.kind=="Frame" and f.parent==window and f.scripts.OnDragStart and f:IsShown() then grip=f end end
 grip:Fire("OnDragStart");grip:Fire("OnDragStop")
 assert(AutosplitCharDB.sszorak.x and AutosplitCharDB.sszorak.y)
 share:Fire("OnClick")
@@ -136,5 +144,48 @@ eq(window:IsShown(),true)
 eq(share:IsShown(),false)
 assert(find("2/20 assigned  |  Your spot: 2","FontString"))
 e:Fire("OnEvent","CHAT_MSG_ADDON",secret,p[2],p[3],secret)
+assistant=guidB
+e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
+addon.SetSszorakEnabled(true)
+eq(share.enabled,true)
+local assistantCursorMarker
+for _,f in ipairs(frames) do
+    if f.kind=="Button" and f.scripts.OnDragStart and type(f.row)=="table" and f.row.guid==guidB then assistantCursorMarker=f end
+end
+assert(assistantCursorMarker)
+assistantCursorMarker:Fire("OnDragStart"); assistantCursorMarker:Fire("OnDragStop")
+save:Fire("OnClick")
+eq(AutosplitCharDB.sszorak.layout[guidB].x,701)
+local layout = addon.SszorakModel.Copy(AutosplitCharDB.sszorak.layout)
+layout[guidA].x=433;layout[guidB].x=222
+for _,packet in ipairs(assert(addon.SszorakModel.Encode(layout,123))) do
+    e:Fire("OnEvent","CHAT_MSG_ADDON","NET_SSZ1",packet,"RAID","Leader-OtherRealm")
+end
+save:Fire("OnClick")
+eq(AutosplitCharDB.sszorak.layout[guidA].x,433)
+eq(AutosplitCharDB.sszorak.layout[guidB].x,701)
+local start=#sent
+share:Fire("OnClick")
+while #timers>0 do table.remove(timers,1)() end
+assert(#sent>start)
+self=guidA
+for i=start+1,#sent do
+    local row=sent[i]
+    e:Fire("OnEvent","CHAT_MSG_ADDON",row[1],row[2],row[3],"Member-HomeRealm")
+end
+assert(find("Layout updated by Member. Your unsent moves are kept.","FontString"))
+find("Compact","Button"):Fire("OnClick")
+eq(math.floor(window.w * window.scale + .5),174)
+eq(share:IsShown(),false)
+find("Expand","Button"):Fire("OnClick")
+eq(window.scale,1.05)
+eq(share:IsShown(),true)
+self=guidB
+assistant=nil
+e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
+eq(share:IsShown(),false)
+start=#sent
+share:Fire("OnClick")
+eq(#sent,start)
 raid=false;e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
 _,shared=addon.SszorakStatus();eq(shared,false)

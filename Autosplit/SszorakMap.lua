@@ -2,10 +2,12 @@ local _, addon = ...
 local M = addon.SszorakModel
 local prefix = "NET_SSZ1"
 local frame, canvas, slider, sizeText, status, unlock, save, share
+local grip, subtitle, legend, sizeLabel, compactBar, fullCompact
 local tokens, empty, draft, incoming = {}, {}, {}, nil
-local pending, knownLeader, activeDrag, moving, cachedRows, cachedLeader
+local pending, moved, incomingAuthor = {}, {}, nil
+local knownLeader, activeDrag, moving, cachedRows, cachedLeader
 local serial, generation, announced, channelReady = 0, 0, false, false
-local width, height = 700, 610
+local width, height, miniHeight = 700, 610, 558
 
 local function public(v, kind)
     if issecretvalue and issecretvalue(v) then return nil end
@@ -16,6 +18,7 @@ local function config()
     if type(AutosplitCharDB.sszorak) ~= "table" then AutosplitCharDB.sszorak = {} end
     return AutosplitCharDB.sszorak
 end
+local function isCompact() return config().compact ~= false end
 local function notify(text)
     if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage("|cff65d6abNE Tools:|r " .. text) end
 end
@@ -44,10 +47,11 @@ local function roster()
         local guid = public(UnitGUID(unit), "string")
         local name = fullName(unit, fallback)
         if M.ValidGUID(guid) and name and not seen[guid] then
-            local row = {guid = guid, name = name, class = public(class, "string"), own = guid == self}
+            local row = {guid = guid, name = name, class = public(class, "string"),
+                rank = public(rank, "number"), own = guid == self}
             seen[guid] = true
             rows[#rows + 1] = row
-            if public(rank, "number") == 2 then leader = row end
+            if row.rank == 2 then leader = row end
         end
     end
     local complete = total > 0 and #rows == total and leader ~= nil
@@ -58,14 +62,23 @@ local function roster()
     end
     return rows, leader, complete
 end
+local function canAssign(row)
+    return row and (row.rank == 2 or row.rank == 1)
+end
 local function mayEdit()
-    return config().enabled == true and IsInRaid() and public(UnitIsGroupLeader("player"), "boolean") == true
+    return config().enabled == true and IsInRaid() and
+        (public(UnitIsGroupLeader("player"), "boolean") == true or
+        (UnitIsGroupAssistant and public(UnitIsGroupAssistant("player"), "boolean") == true))
+end
+local function ownRow(rows)
+    for _, row in ipairs(rows) do if row.own then return row end end
 end
 local function validateSession(leader)
     local key = leader and leader.guid
     -- An unreadable roster inside an encounter is not a leadership change.
     if (key or not IsInRaid()) and key ~= knownLeader then
-        knownLeader, incoming, pending, announced = key, nil, nil, false
+        knownLeader, incoming, incomingAuthor, pending, announced = key, nil, nil, {}, false
+        draft, moved = M.Copy(config().layout), {}
         generation = generation + 1
     end
 end
@@ -98,8 +111,10 @@ local function updateDrag(token)
     local s = canvas:GetEffectiveScale()
     if not spot or not left or not top or s <= 0 then return end
     local x, y = GetCursorPosition()
+    local oldX, oldY = spot.x, spot.y
     spot.x = math.floor(math.max(50, math.min(950, (x / s - left) * 1000 / canvas:GetWidth())) + .5)
     spot.y = math.floor(math.max(55, math.min(945, (top - y / s) * 1000 / canvas:GetHeight())) + .5)
+    if spot.x ~= oldX or spot.y ~= oldY then moved[token.row.guid] = true end
     place(token, spot)
 end
 local function stopDrag(token, finish)
@@ -139,12 +154,12 @@ local function createToken()
         GameTooltip:SetOwner(b, "ANCHOR_RIGHT")
         GameTooltip:SetText(b.row.name)
         if b.row.own then GameTooltip:AddLine("Your assigned position", 0.5, 1, 0.8) end
-        if mayEdit() then GameTooltip:AddLine("Drag to assign a position", 0.8, 0.85, 0.84) end
+        if mayEdit() then GameTooltip:AddLine(isCompact() and "Expand the map to edit." or "Drag to assign a position", 0.8, 0.85, 0.84) end
         GameTooltip:Show()
     end)
     b:SetScript("OnLeave", function() GameTooltip:Hide() end)
     b:SetScript("OnDragStart", function()
-        if not mayEdit() or InCombatLockdown() or not b.row or not draft[b.row.guid] then return end
+        if isCompact() or not mayEdit() or InCombatLockdown() or not b.row or not draft[b.row.guid] then return end
         activeDrag = b
         b:Raise()
         b:SetScript("OnUpdate", updateDrag)
@@ -161,14 +176,14 @@ local function refresh(message)
     if activeDrag then stopDrag(activeDrag, false) end
     local total = public(GetNumGroupMembers(), "number") or 0
     local overCapacity = IsInRaid() and (total > M.Capacity or #rows > M.Capacity)
-    local edit = (mayEdit() or (InCombatLockdown() and config().enabled)) and leader and leader.own
+    local edit = (mayEdit() or (InCombatLockdown() and config().enabled)) and canAssign(ownRow(rows))
     if edit and complete and not overCapacity then
         -- Temporarily absent members keep their draft spot if they rejoin and
         -- the numbered spot has not been reused.
         for guid, spot in pairs(M.Reconcile(rows, draft)) do draft[guid] = spot end
     end
     local layout = not overCapacity and (edit and draft or incoming)
-    local count, own, filled = 0, nil, {}
+    local count, own, filled, mini = 0, nil, {}, isCompact()
     for _, row in ipairs(rows) do
         local spot = layout and layout[row.guid]
         if spot then
@@ -181,16 +196,21 @@ local function refresh(message)
             if row.own then b.edge:SetVertexColor(1, .86, .40, 1); own = spot.slot
             else b.edge:SetVertexColor(.08, .14, .14, 1) end
             b.number:SetText(spot.slot)
+            b.number:SetFontObject(mini and GameFontNormalLarge or GameFontHighlightSmall)
+            b.name:SetShown(not mini)
             b.name:SetText((row.name:gsub("%-.*$", "")))
             place(b, spot)
             b:Show()
         end
     end
     for i = count + 1, #tokens do tokens[i]:Hide(); tokens[i].row = nil end
-    for slot, marker in ipairs(empty) do marker:SetShown(not filled[slot]) end
+    for slot, marker in ipairs(empty) do
+        marker:SetShown(not filled[slot])
+        marker.number:SetFontObject(mini and GameFontNormalLarge or GameFontHighlightSmall)
+    end
     local allowed = edit and complete and not overCapacity and not InCombatLockdown()
-    save:SetShown(not not edit)
-    share:SetShown(not not edit)
+    save:SetShown(not mini and not not edit)
+    share:SetShown(not mini and not not edit)
     save:SetEnabled(not not allowed)
     share:SetEnabled(not not (allowed and channelReady))
     status:SetText(message or (not IsInRaid() and "Join a raid to assign the 20 Mythic spots."
@@ -199,12 +219,12 @@ local function refresh(message)
         or not complete and "The raid roster is not available right now."
         or edit and ("%d/20 assigned  |  Drag a marker to assign a spot."):format(count)
         or layout and ("%d/20 assigned  |  %s"):format(count, own and ("Your spot: " .. own) or "No spot assigned to you")
-        or "Waiting for your raid leader to share a layout."))
+        or "Waiting for your raid leader or an assistant to share a layout."))
 end
 local function capture()
     local rows, leader, complete = roster()
     validateSession(leader)
-    if not mayEdit() or InCombatLockdown() or not complete or #rows > M.Capacity or not leader or not leader.own then return end
+    if not mayEdit() or InCombatLockdown() or not complete or #rows > M.Capacity or not leader or not canAssign(ownRow(rows)) then return end
     return M.Reconcile(rows, draft)
 end
 local function saveLayout()
@@ -237,7 +257,13 @@ local function shareLayout()
             return
         end
         if i < #packets then C_Timer.After(.23, function() transmit(i + 1) end)
-        else refresh("Layout saved and sent to the raid.") end
+        else
+            for guid, published in pairs(layout) do
+                local spot = draft[guid]
+                if spot and spot.x == published.x and spot.y == published.y then moved[guid] = nil end
+            end
+            refresh("Layout saved and sent to the raid.")
+        end
     end
     refresh("Sending layout to the raid…")
     transmit(1)
@@ -246,12 +272,26 @@ local function layoutWindow()
     local db = config()
     local w, h = UIParent:GetSize()
     if w <= 0 or h <= 0 then return end
-    local requested = tonumber(db.size) or 90
-    local s = math.min(requested / 100, w / (width + 12), h / (height + 12))
+    local requested, mini = tonumber(db.size) or 90, isCompact()
+    local windowHeight = mini and miniHeight or height
+    local minimapWidth = 174
+    if Minimap and Minimap.GetWidth and Minimap.GetEffectiveScale then
+        minimapWidth = Minimap:GetWidth() * Minimap:GetEffectiveScale() / UIParent:GetEffectiveScale()
+    end
+    local compactWidth = math.max(152, math.min(232, minimapWidth))
+    local s = math.min(mini and compactWidth / width or requested / 100,
+        w / (width + 12), h / (windowHeight + 12))
     frame:SetScale(s)
+    frame:SetHeight(windowHeight)
+    compactBar:SetScale(1 / s)
+    compactBar:SetWidth(width * s - 4)
+    compactBar:SetShown(mini)
+    for _, region in ipairs({frame.TitleText, grip, subtitle, legend, sizeLabel, sizeText,
+        slider, unlock, fullCompact, status}) do region:SetShown(not mini) end
+    if frame.CloseButton then frame.CloseButton:SetShown(not mini) end
     frame:ClearAllPoints()
     local x = math.max(s * width / 2 + 5, math.min(w - s * width / 2 - 5, w * (tonumber(db.x) or .5)))
-    local y = math.max(s * height / 2 + 5, math.min(h - s * height / 2 - 5, h * (tonumber(db.y) or .5)))
+    local y = math.max(s * windowHeight / 2 + 5, math.min(h - s * windowHeight / 2 - 5, h * (tonumber(db.y) or .5)))
     frame:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x / s, y / s)
     local actual = math.floor(s * 100 + .5)
     sizeText:SetText(actual < requested and ("%d%% (fit)"):format(actual) or ("%d%%"):format(requested))
@@ -278,7 +318,7 @@ local function createWindow()
     frame:EnableMouse(true)
     frame.TitleText:SetText("Sszorak Map")
     tinsert(UISpecialFrames, "NEToolsSszorakWindow")
-    local grip = CreateFrame("Frame", nil, frame)
+    grip = CreateFrame("Frame", nil, frame)
     grip:SetPoint("TOPLEFT", 4, -1)
     grip:SetSize(width - 140, 25)
     grip:EnableMouse(true)
@@ -305,6 +345,7 @@ local function createWindow()
         disk:SetVertexColor(.09, .20, .19, .88)
         local n = label(marker, "GameFontHighlightSmall", "CENTER", marker, "CENTER", 0, 0, slot)
         n:SetTextColor(.55, .74, .69)
+        marker.number = n
         empty[slot] = marker
     end
     local boss = canvas:CreateTexture(nil, "ARTWORK")
@@ -315,10 +356,10 @@ local function createWindow()
     flame:SetTexture("Interface\\AddOns\\Autosplit\\SszorakFlame")
     flame:SetSize(27, 28)
     flame:SetPoint("CENTER", canvas, "TOPLEFT", canvas:GetWidth() * (361.5/755), -canvas:GetHeight() * (28/540))
-    local subtitle = label(frame, "GameFontHighlightSmall", "TOPLEFT", frame, "TOPLEFT", 18, -40,
+    subtitle = label(frame, "GameFontHighlightSmall", "TOPLEFT", frame, "TOPLEFT", 18, -40,
         "THE VENOMOUS ABYSS  /  20-PLAYER MYTHIC ASSIGNMENTS")
     subtitle:SetTextColor(.60, .82, .74)
-    local legend = label(frame, "GameFontHighlightSmall", "TOPRIGHT", frame, "TOPRIGHT", -20, -40,
+    legend = label(frame, "GameFontHighlightSmall", "TOPRIGHT", frame, "TOPRIGHT", -20, -40,
         "Planning view  •  Positions approximate")
     legend:SetTextColor(.68,.75,.73)
     status = label(frame, "GameFontHighlight", "BOTTOMLEFT", frame, "BOTTOMLEFT", 18, 46)
@@ -329,7 +370,7 @@ local function createWindow()
         unlock:SetText(config().unlocked and "Lock" or "Unlock")
     end)
     unlock:SetText(config().unlocked and "Lock" or "Unlock")
-    label(frame, "GameFontHighlightSmall", "RIGHT", unlock, "LEFT", -213, 0, "Size")
+    sizeLabel = label(frame, "GameFontHighlightSmall", "RIGHT", unlock, "LEFT", -213, 0, "Size")
     sizeText = label(frame, "GameFontNormalSmall", "RIGHT", unlock, "LEFT", -12, 0)
     slider = CreateFrame("Slider", nil, frame)
     slider:SetPoint("RIGHT", unlock, "LEFT", -64, 0)
@@ -349,6 +390,37 @@ local function createWindow()
         config().size = value
         layoutWindow()
     end)
+    local function mode(mini)
+        config().compact = mini
+        if activeDrag then stopDrag(activeDrag, false) end
+        layoutWindow()
+        refresh()
+    end
+    fullCompact = button(frame, "Compact", 274, 14, 84, function() mode(true) end)
+    compactBar = CreateFrame("Frame", nil, frame)
+    compactBar:SetPoint("TOP", frame, "TOP", 0, 0)
+    compactBar:SetHeight(22)
+    compactBar:SetFrameLevel(frame:GetFrameLevel() + 30)
+    compactBar:EnableMouse(true)
+    compactBar:RegisterForDrag("LeftButton")
+    compactBar:SetScript("OnDragStart", function()
+        if config().unlocked then moving = true; frame:StartMoving() end
+    end)
+    compactBar:SetScript("OnDragStop", stopMove)
+    local barArt = color(compactBar, "BACKGROUND", .035,.09,.085,.97)
+    barArt:SetAllPoints()
+    local compactTitle = label(compactBar, "GameFontHighlightSmall", "LEFT", compactBar, "LEFT", 5, 0, "Sszorak")
+    compactTitle:SetTextColor(.69,.88,.81)
+    local close = CreateFrame("Button", nil, compactBar, "UIPanelButtonTemplate")
+    close:SetPoint("RIGHT", -1, 0)
+    close:SetSize(20, 20)
+    close:SetText("X")
+    close:SetScript("OnClick", function() frame:Hide() end)
+    local expand = CreateFrame("Button", nil, compactBar, "UIPanelButtonTemplate")
+    expand:SetPoint("RIGHT", close, "LEFT", -3, 0)
+    expand:SetSize(62, 20)
+    expand:SetText("Expand")
+    expand:SetScript("OnClick", function() mode(false) end)
     layoutWindow()
 end
 function addon.OpenSszorakMap()
@@ -368,7 +440,7 @@ end
 function addon.SetSszorakEnabled(enabled)
     config().enabled = enabled == true
     if enabled then
-        draft = M.Copy(config().layout)
+        draft, moved = M.Copy(incoming or config().layout), {}
         addon.OpenSszorakMap()
     elseif frame then frame:Hide() end
 end
@@ -394,25 +466,51 @@ events:SetScript("OnEvent", function(_, event, p, message, channel, sender)
         if public(p, "string") ~= prefix or public(channel, "string") ~= distribution or not IsInRaid() then return end
         sender, message = public(sender, "string"), public(message, "string")
         if not sender or not message then return end
-        local _, leader, complete = roster()
+        local rows, leader, complete = roster()
         validateSession(leader)
-        if not complete or (public(GetNumGroupMembers(), "number") or 0) > M.Capacity or not leader or leader.own or normalized(sender) ~= normalized(leader.name) then return end
+        if not complete or #rows > M.Capacity or not leader then return end
+        local publisher, senderKey = nil, normalized(sender)
+        for _, row in ipairs(rows) do
+            if canAssign(row) and not row.own and normalized(row.name) == senderKey then
+                publisher = row
+                break
+            end
+        end
+        if not publisher then return end
         local received
-        pending, received = M.Receive(pending, message, GetTime())
+        pending[publisher.guid], received = M.Receive(pending[publisher.guid], message, GetTime())
         if not received then return end
-        incoming = received
+        incoming, incomingAuthor = received, publisher.name:gsub("%-.*$", "")
+        if activeDrag then stopDrag(activeDrag, false) end
+        if mayEdit() and canAssign(ownRow(rows)) then
+            -- Keep locally moved coordinates when another editor sends an update.
+            -- Slot numbers and all untouched positions come from their snapshot.
+            local nextDraft = M.Reconcile(rows, incoming)
+            for guid in pairs(moved) do
+                local localSpot, sharedSpot = draft[guid], nextDraft[guid]
+                if localSpot and sharedSpot then
+                    sharedSpot.x, sharedSpot.y = localSpot.x, localSpot.y
+                end
+            end
+            draft = nextDraft
+        end
         if addon.RefreshSszorakSettings then addon.RefreshSszorakSettings() end
         if not announced and not (frame and frame:IsShown()) then
-            notify("Your raid leader shared the Sszorak Map. Type /netools sszorak to view it.")
+            notify("A raid leader or assistant shared the Sszorak Map. Type /ne sszorak to view it.")
         end
         announced = true
-        refresh()
+        refresh(mayEdit() and ("Layout updated by " .. incomingAuthor .. ". Your unsent moves are kept.") or nil)
     elseif event == "UI_SCALE_CHANGED" or event == "DISPLAY_SIZE_CHANGED" then
         if frame and frame:IsShown() then layoutWindow() end
     else
         if event == "GROUP_ROSTER_UPDATE" or event == "PLAYER_ENTERING_WORLD" then
-            local _, leader = roster()
+            local rows, leader, complete = roster()
             validateSession(leader)
+            if complete then
+                local permitted = {}
+                for _, row in ipairs(rows) do if canAssign(row) then permitted[row.guid] = true end end
+                for guid in pairs(pending) do if not permitted[guid] then pending[guid] = nil end end
+            end
         end
         refresh()
     end
