@@ -52,3 +52,21 @@ eq(M.MapLabel(name,.90),name)
 eq(M.MapLabel("Bob",.25),"Bob")
 local umlaut = string.char(195,133)
 eq(M.MapLabel("One"..umlaut.."Six",.25),"One"..umlaut)
+
+local playerA,playerB,newPlayer = "Player-123-000000AA","Player-123-000000BB","Player-123-000000CC"
+local saved={[playerA]=M.DefaultSpot(5),[playerB]=M.DefaultSpot(17)}
+local synced, added=M.SyncRoster({{guid=playerA},{guid=newPlayer}},saved)
+eq(added,1)
+eq(synced[playerA].slot,5)
+eq(synced[newPlayer].slot,17)
+eq(synced[playerB],nil)
+eq(saved[playerB].slot,17)
+local emptyName = M.LayoutName("  ")
+eq(emptyName,nil)
+eq(M.LayoutName("  Mythic: Run One  "),"Mythic: Run One")
+local staged,result,storedName
+for _,data in ipairs(M.Encode(saved,192,"Mythic: Run One")) do
+    staged,result,storedName=M.Receive(staged,data,9)
+end
+eq(storedName,"Mythic: Run One")
+eq(result[playerB].slot,17)

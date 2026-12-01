@@ -3,7 +3,9 @@ local M = addon.SszorakModel
 local prefix = "NET_SSZ1"
 local frame, canvas, slider, sizeText, status, unlock, save, share
 local header, panel, panelToggle, modeButton, rosterScroll, rosterContent, ghost, nameValue, refresh, layoutWindow
-local rosterAllowed, panelTitle
+local rosterAllowed, panelTitle, sync, load, saveDialog, layoutEdit, saveHint
+local layoutPicker, pickerScroll, pickerHint, pickerButtons = nil,nil,nil,{}
+local draftInitialized, activeName, viewerLayout
 local rosterRows, panelWidth, scrollOffset, resizing = {}, 236, 0, false
 local tokens, empty, draft, incoming = {}, {}, {}, nil
 local pending, moved, incomingAuthor = {}, {}, nil
@@ -20,7 +22,7 @@ local function config()
     if type(AutosplitCharDB.sszorak) ~= "table" then AutosplitCharDB.sszorak = {} end
     return AutosplitCharDB.sszorak
 end
-local function isCompact() return config().compact ~= false end
+local function isCompact() return config().compact == true end
 local function notify(text)
     if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage("|cff65d6abNE Tools:|r " .. text) end
 end
@@ -84,7 +86,8 @@ local function validateSession(leader)
     -- An unreadable roster inside an encounter is not a leadership change.
     if (key or not IsInRaid()) and key ~= knownLeader then
         knownLeader, incoming, incomingAuthor, pending, announced = key, nil, nil, {}, false
-        draft, moved = M.Copy(config().layout), {}
+        draft, moved = M.Canonical(config().layout), {}
+        draftInitialized, activeName, viewerLayout = next(draft) ~= nil,nil,nil
         generation = generation + 1
     end
 end
@@ -120,7 +123,7 @@ local function shortName(row)
 end
 local font = "Fonts\\FRIZQT__.TTF"
 local function nameSize()
-    return math.max(11, math.min(22, tonumber(config().nameSize) or 14))
+    return math.max(11, math.min(22, tonumber(config().nameSize) or 13))
 end
 local function dragText()
     local s = UIParent:GetEffectiveScale()
@@ -129,7 +132,7 @@ local function dragText()
     ghost:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", x / s + 10, y / s + 9)
 end
 local function beginDrag(source)
-    if isCompact() or not mayEdit() or InCombatLockdown() or not source.row or not draft[source.row.guid] then return end
+    if isCompact() or not mayEdit() or InCombatLockdown() or not source.row then return end
     activeDrag = source
     GameTooltip:Hide()
     ghost.title:SetText(shortName(source.row))
@@ -162,10 +165,10 @@ local function stopDrag(source, finish)
     validateSession(leader)
     if not complete or #rows > M.Capacity or not canAssign(ownRow(rows)) then return end
     local guid = source.row.guid
-    local layout = M.FixedForRoster(rows, draft)
+    local layout = M.Canonical(draft)
     local changed, other = M.Assign(layout, guid, closest)
     if changed then
-        draft = layout
+        draft, draftInitialized = layout,true
         moved[guid] = true
         if other then moved[other] = true end
         refresh()
@@ -205,16 +208,16 @@ end
 local function renderRoster(entries, editing)
     local rowH = nameSize() + 9
     table.sort(entries, function(a,b) return a.spot.slot < b.spot.slot end)
-    local listWidth = math.max(108, panelWidth - 24)
+    local listWidth = math.max(65, (panelWidth - 32) / 2)
     for i, entry in ipairs(entries) do
         local b = rosterRows[i] or makeRosterRow()
         rosterRows[i], b.row = b, entry.row
         local r,g,blue = palette(entry.row)
         b:SetSize(listWidth, rowH - 2)
         b:ClearAllPoints()
-        b:SetPoint("TOPLEFT", 0, -(i - 1) * rowH)
+        b:SetPoint("TOPLEFT", i > 10 and listWidth + 8 or 0, -((i - 1) % 10) * rowH)
         b.swatch:SetColorTexture(r,g,blue,1)
-        b.number:SetText(("%02d"):format(entry.spot.slot))
+        b.number:SetText(entry.spot.slot <= M.Capacity and ("%02d"):format(entry.spot.slot) or "--")
         b.number:SetTextColor(entry.row.own and 1 or .78, entry.row.own and .85 or .84, entry.row.own and .4 or .81)
         b.name:SetFont(font, nameSize(), "OUTLINE")
         b.name:SetWidth(listWidth - 43)
@@ -224,8 +227,9 @@ local function renderRoster(entries, editing)
         b:Show()
     end
     for i=#entries+1,#rosterRows do rosterRows[i]:Hide(); rosterRows[i].row = nil end
-    rosterContent:SetSize(listWidth, math.max(1,#entries * rowH))
-    rosterScroll:SetVerticalScroll(math.min(scrollOffset, math.max(0, #entries * rowH - rosterScroll:GetHeight())))
+    local contentH = math.min(10,#entries) * rowH
+    rosterContent:SetSize(listWidth*2+8, math.max(1,contentH))
+    rosterScroll:SetVerticalScroll(math.min(scrollOffset, math.max(0, contentH - rosterScroll:GetHeight())))
 end
 local function createToken()
     local b = CreateFrame("Button", nil, canvas)
@@ -244,7 +248,8 @@ local function createToken()
     badge:SetTexture("Interface\\AddOns\\Autosplit\\SszorakToken")
     badge:SetVertexColor(.19, .24, .30, 1)
     badge:SetSize(24, 24)
-    badge:SetPoint("CENTER", b, "TOPLEFT", 12, -10)
+    badge:SetPoint("CENTER", b, "TOPLEFT", 5, -3)
+    b.badge = badge
     b.number = label(b, "GameFontHighlightSmall", "CENTER", badge, "CENTER", 0, 0)
     b.name = label(b, "GameFontHighlightSmall", "CENTER", b, "CENTER", 0, -1)
     b.name:SetWidth(140)
@@ -263,15 +268,13 @@ refresh = function(message)
     local total = public(GetNumGroupMembers(), "number") or 0
     local overCapacity = IsInRaid() and (total > M.Capacity or #rows > M.Capacity)
     local edit = (mayEdit() or (InCombatLockdown() and config().enabled)) and canAssign(ownRow(rows))
-    if edit and complete and not overCapacity then
-        -- Temporarily absent members keep their draft spot if they rejoin and
-        -- the numbered spot has not been reused.
-        for guid, spot in pairs(M.FixedForRoster(rows, draft)) do draft[guid] = spot end
+    if edit and complete and not overCapacity and not draftInitialized then
+        draft, draftInitialized = M.SyncRoster(rows,draft), true
     end
     local editing = edit and not isCompact() and complete and not overCapacity and not InCombatLockdown()
-    local layout = not overCapacity and (edit and draft or incoming)
+    local layout = not overCapacity and (edit and draft or viewerLayout or incoming)
     local count, own, filled, mini, entries = 0, nil, {}, isCompact(), {}
-    for _, row in ipairs(rows) do
+    for index, row in ipairs(rows) do
         local spot = layout and layout[row.guid]
         if spot then
             spot = M.DefaultSpot(spot.slot)
@@ -285,9 +288,12 @@ refresh = function(message)
             if row.own then b.edge:SetVertexColor(1, .86, .40, 1); own = spot.slot
             else b.edge:SetVertexColor(.08, .14, .14, 1) end
             b.number:SetText(spot.slot)
-            b.number:SetFontObject(mini and GameFontNormalLarge or GameFontHighlightSmall)
             b.name:Show()
             local s = frame:GetScale()
+            local badgePx = mini and 11 or 16
+            b.badge:SetSize(badgePx / s,badgePx / s)
+            b.number:SetFont(font, math.floor((mini and 8 or 11) / s + .5), "OUTLINE")
+            b.number:SetTextColor(1, .98, .91)
             local pixels = nameSize()
             if mini then
                 pixels = row.own and math.max(10, math.min(14,pixels - 2))
@@ -301,87 +307,185 @@ refresh = function(message)
             b:SetAlpha((editing or row.own) and 1 or .30)
             place(b, spot)
             b:Show()
+        elseif edit and not overCapacity then
+            entries[#entries+1] = {row=row,spot={slot=M.Capacity+index}}
         end
     end
     for i = count + 1, #tokens do tokens[i]:Hide(); tokens[i].row = nil end
     for slot, marker in ipairs(empty) do
         marker:SetShown(not filled[slot])
         marker:SetAlpha(editing and 1 or .30)
-        marker.number:SetFontObject(mini and GameFontNormalLarge or GameFontHighlightSmall)
+        marker.number:SetFont(font,math.floor((mini and 8 or 11) / frame:GetScale() + .5),"OUTLINE")
     end
     local allowed = editing
     renderRoster(entries, editing)
     save:SetShown(not mini and not not edit)
     share:SetShown(not mini and not not edit)
+    sync:SetShown(not mini and not not edit)
+    sync:SetEnabled(not not allowed)
+    load:SetEnabled(not (mayEdit() and InCombatLockdown()))
     save:SetEnabled(not not allowed)
     share:SetEnabled(not not (allowed and channelReady))
     status:SetText(message or (not IsInRaid() and "Join a raid to assign the 20 Mythic spots."
         or overCapacity and "Mythic board: reduce the raid to 20 players or fewer to assign spots."
         or not complete and count > 0 and "Showing the last readable raid roster."
         or not complete and "The raid roster is not available right now."
-        or edit and ("%d/20 assigned  |  Drag a name into a circle."):format(count)
+        or edit and ("%d/20 assigned%s"):format(count, activeName and ("  |  " .. activeName) or "")
         or layout and ("%d/20 assigned  |  %s"):format(count, own and ("Your spot: " .. own) or "No spot assigned to you")
         or "Waiting for your raid leader or an assistant to share a layout."))
+end
+local function bank()
+    local db = config()
+    if type(db.layouts) ~= "table" then db.layouts = {} end
+    return db.layouts
+end
+local function bankEntries()
+    local entries = {}
+    for key, entry in pairs(bank()) do
+        if type(entry) == "table" and M.LayoutName(entry.name) and next(M.Canonical(entry.spots)) then
+            entries[#entries+1] = {key=key, entry=entry}
+        end
+    end
+    table.sort(entries,function(a,b)
+        local an,bn = a.entry.name:lower(),b.entry.name:lower()
+        if an ~= bn then return an < bn end
+        return a.key < b.key
+    end)
+    return entries
+end
+local function storeLayout(name, spots, publisher)
+    name = M.LayoutName(name)
+    if not name or not next(spots) then return end
+    local key = (publisher and publisher.guid or "local") .. ":" .. name:lower()
+    local layouts = bank()
+    if not layouts[key] then
+        local count = 0
+        for _ in pairs(layouts) do count=count+1 end
+        if count >= 120 then return end
+    end
+    layouts[key] = {name=name, spots=M.Canonical(spots), author=publisher and publisher.name or nil}
+    return true
 end
 local function capture()
     local rows, leader, complete = roster()
     validateSession(leader)
     if not mayEdit() or InCombatLockdown() or not complete or #rows > M.Capacity or not leader or not canAssign(ownRow(rows)) then return end
-    return M.FixedForRoster(rows, draft)
+    return M.Canonical(draft)
 end
-local function saveLayout()
-    local layout = capture()
-    if not layout then return end
-    config().layout = M.Copy(layout)
-    refresh("Layout saved for this character.")
-end
-local function shareLayout()
-    if not channelReady then return end
-    local layout = capture()
-    if not layout then return end
+local function sendLayout(layout, name)
+    if not channelReady then
+        refresh(name and "Saved on this character; raid sharing is unavailable." or "Raid sharing is unavailable.")
+        return
+    end
     serial = serial % 2147483646 + 1
-    local packets = M.Encode(layout, serial)
-    if not packets then return end
-    config().layout = M.Copy(layout)
+    local packets = M.Encode(layout, serial, name)
+    if not packets then refresh("No assignments to share."); return end
     generation = generation + 1
     local ticket, partyCategory = generation, LE_PARTY_CATEGORY_INSTANCE
     local distribution = partyCategory and IsInRaid(partyCategory) and "INSTANCE_CHAT" or "RAID"
     local function transmit(i)
         if generation ~= ticket then return end
         if InCombatLockdown() or not mayEdit() then
-            refresh("Share interrupted. You can update the raid after combat.")
+            refresh(name and "Saved locally; raid send interrupted." or "Share interrupted. Try again after combat.")
             return
         end
         local ok, result = pcall(C_ChatInfo.SendAddonMessage, prefix, packets[i], distribution)
         local success = Enum and Enum.SendAddonMessageResult and Enum.SendAddonMessageResult.Success
         if not ok or result == false or (type(result) == "number" and success ~= nil and result ~= success) then
-            refresh("Could not share the layout. Try Share / Update again.")
+            refresh(name and "Saved locally; could not send to the raid." or "Could not share the layout.")
             return
         end
         if i < #packets then C_Timer.After(.23, function() transmit(i + 1) end)
         else
-            for guid, published in pairs(layout) do
-                local spot = draft[guid]
-                if spot and spot.slot == published.slot then moved[guid] = nil end
+            if not name then
+                for guid in pairs(moved) do
+                    local spot, published = draft[guid],layout[guid]
+                    if (not spot and not published) or (spot and published and spot.slot == published.slot) then moved[guid] = nil end
+                end
             end
-            refresh("Layout saved and sent to the raid.")
+            refresh(name and ("Saved " .. name .. " and sent to raid.") or "Assignments sent to the raid.")
         end
     end
-    refresh("Sending layout to the raid…")
+    refresh(name and ("Saved " .. name .. "; sending to raid.") or "Sending assignments to the raid.")
     transmit(1)
+end
+local function saveLayout()
+    if not capture() then return end
+    layoutPicker:Hide()
+    saveHint:SetText("Enter a name for these assignments.")
+    layoutEdit:SetText("")
+    saveDialog:Show()
+    layoutEdit:SetFocus()
+end
+local function commitSave()
+    local name = M.LayoutName(layoutEdit:GetText())
+    if not name then saveHint:SetText("Enter a layout name (1–48 bytes; no |)."); return end
+    local layout = capture()
+    if not layout or not next(layout) then saveHint:SetText("There are no assignments to save."); return end
+    if not storeLayout(name, layout) then saveHint:SetText("No room for another saved layout."); return end
+    saveDialog:Hide()
+    config().layout = M.Canonical(layout)
+    activeName = name
+    sendLayout(layout, name)
+end
+local function shareLayout()
+    local layout = capture()
+    if not layout then return end
+    sendLayout(layout)
+end
+local function syncRoster()
+    if not capture() then return end
+    local rows = roster()
+    local result, added = M.SyncRoster(rows,draft)
+    if not result then return end
+    for guid, spot in pairs(result) do
+        if not draft[guid] or draft[guid].slot ~= spot.slot then moved[guid] = true end
+    end
+    for guid in pairs(draft) do if not result[guid] then moved[guid] = true end end
+    draft, draftInitialized = result,true
+    refresh(("%d new players placed in open spots."):format(added))
+end
+local function chooseLayout(key)
+    local entry = bank()[key]
+    if not entry then return end
+    if mayEdit() and not InCombatLockdown() then
+        draft, moved, draftInitialized, activeName = M.Canonical(entry.spots),{},true,entry.name
+    else
+        viewerLayout = M.Canonical(entry.spots)
+    end
+    layoutPicker:Hide()
+    refresh("Loaded " .. entry.name .. ".")
+end
+local function refreshPicker()
+    local entries = bankEntries()
+    pickerHint:SetShown(#entries == 0)
+    local body = pickerScroll:GetScrollChild()
+    for i, item in ipairs(entries) do
+        local b = pickerButtons[i]
+        if not b then
+            b = button(body,"",0,-(i-1)*27,198,function(self) chooseLayout(self.layoutKey) end)
+            pickerButtons[i] = b
+        end
+        b.layoutKey = item.key
+        b:SetText(item.entry.name .. (item.entry.author and ("  (" .. item.entry.author:gsub("%-.*$","") .. ")") or ""))
+        b:SetWidth(pickerScroll:GetWidth())
+        b:Show()
+    end
+    for i=#entries+1,#pickerButtons do pickerButtons[i]:Hide() end
+    body:SetSize(pickerScroll:GetWidth(),math.max(1,#entries*27))
 end
 layoutWindow = function()
     local db = config()
     local w, h = UIParent:GetSize()
     if w <= 0 or h <= 0 then return end
     rosterAllowed = not not mayEdit()
-    local requested, mini, shown = tonumber(db.size) or 90, isCompact(), showPanel()
+    local requested, mini, shown = tonumber(db.size) or 60, isCompact(), showPanel()
     local minimapWidth = 174
     if Minimap and Minimap.GetWidth and Minimap.GetEffectiveScale then
         minimapWidth = Minimap:GetWidth() * Minimap:GetEffectiveScale() / UIParent:GetEffectiveScale()
     end
     local compactWidth = math.max(152, math.min(232, minimapWidth))
-    panelWidth = math.min(244, math.max(178, math.floor(w * .44)))
+    panelWidth = math.min(rosterAllowed and 352 or 244, math.max(178, math.floor(w * .44)))
     local sideSpace = shown and panelWidth + 8 or 0
     local s = math.min(mini and compactWidth / width or requested / 100,
         (w - sideSpace) / (width + 12), h / (miniHeight + 12))
@@ -397,7 +501,7 @@ layoutWindow = function()
     status:SetShown(rosterAllowed)
     local sw = math.max(108, panelWidth - 24)
     status:SetWidth(panelWidth - 22)
-    for _, control in ipairs({modeButton, unlock, save, share}) do control:SetWidth(math.floor((panelWidth - 29) / 2)) end
+    for _, control in ipairs({modeButton, unlock, save, share, sync, load}) do control:SetWidth(math.floor((panelWidth - 29) / 2)) end
     modeButton:SetText(mini and "Expand" or "Compact")
     frame:ClearAllPoints()
     local x = math.max(s * width / 2 + 5,
@@ -406,13 +510,16 @@ layoutWindow = function()
         math.min(h - s * miniHeight / 2 - 5, h * (tonumber(db.y) or .5)))
     frame:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x / s, y / s)
     local mapTop = y + s * (miniHeight / 2 - 64)
-    local panelTop = math.min(h - 5, math.max(rosterAllowed and 300 or 165, mapTop))
-    local panelH = math.min(rosterAllowed and 688 or 155, panelTop - 5)
+    local panelTop = math.min(h - 5, math.max(rosterAllowed and 373 or 197, mapTop))
+    local panelH = math.min(rosterAllowed and 688 or 185, panelTop - 5)
+    if layoutPicker then layoutPicker:SetHeight(math.min(247,panelH-12)) end
     panel:SetSize(panelWidth, panelH)
-    rosterScroll:SetSize(sw, math.max(40, panelH - 220))
+    rosterScroll:SetSize(sw, math.max(40, panelH - 250))
     panel:ClearAllPoints()
     panel:SetPoint("TOPLEFT", canvas, "TOPRIGHT", 0, panelTop - mapTop)
     local actual = math.floor(s * 100 + .5)
+    load:ClearAllPoints()
+    load:SetPoint("TOPRIGHT",-10,rosterAllowed and -184 or -146)
     sizeText:SetText(mini and "Compact" or actual < requested and ("%d%% (fit)"):format(actual) or ("%d%%"):format(requested))
 end
 local function stopMove()
@@ -564,7 +671,7 @@ local function createWindow()
         end)
         return control, valueText
     end
-    slider, sizeText = makeSlider("Expanded map size", "size", -76, 60, 130, 5, 90, function()
+    slider, sizeText = makeSlider("Expanded map size", "size", -76, 60, 130, 5, 60, function()
         -- Resizing the linked map reanchors the roster. Keep the slider still
         -- until the pointer has released it, so its track cannot chase the thumb.
         if not resizing then layoutWindow(); refresh() end
@@ -572,7 +679,7 @@ local function createWindow()
     local originalSize
     slider:SetScript("OnMouseDown", function()
         resizing = true
-        originalSize = tonumber(config().size) or 90
+        originalSize = tonumber(config().size) or 60
     end)
     local function finishResize()
         if not resizing then return end
@@ -588,7 +695,7 @@ local function createWindow()
         end
     end)
     local nameSlider
-    nameSlider, nameValue = makeSlider("Name size", "nameSize", -116, 11, 22, 1, 14, function() refresh() end)
+    nameSlider, nameValue = makeSlider("Name size", "nameSize", -116, 11, 22, 1, 13, function() refresh() end)
     nameValue:SetText(tostring(nameSize()) .. " pt")
     save = button(panel, "Save Layout", 10, 0, 104, saveLayout)
     save:ClearAllPoints()
@@ -596,12 +703,55 @@ local function createWindow()
     share = button(panel, "Share / Update", 0, 0, 104, shareLayout)
     share:ClearAllPoints()
     share:SetPoint("TOPRIGHT", -10, -154)
+    sync = button(panel,"Sync Roster",10,-184,104,syncRoster)
+    load = button(panel,"Load Layout",0,0,104,function()
+        saveDialog:Hide()
+        layoutPicker:Show()
+        refreshPicker()
+        pickerScroll:SetVerticalScroll(0)
+    end)
+    local function dialog(name,title,height)
+        local d = CreateFrame("Frame",name,panel)
+        d:SetPoint("TOPLEFT",6,-6); d:SetPoint("TOPRIGHT",-6,-6)
+        d:SetHeight(height)
+        d:SetFrameLevel(panel:GetFrameLevel()+16)
+        d:EnableMouse(true)
+        local fill = color(d,"BACKGROUND",.045,.095,.084,1)
+        fill:SetAllPoints()
+        label(d,"GameFontNormalLarge","TOPLEFT",d,"TOPLEFT",12,-10,title)
+        local close=button(d,"X",0,0,26,function() d:Hide() end)
+        close:ClearAllPoints(); close:SetPoint("TOPRIGHT",-6,-5)
+        d:Hide()
+        return d
+    end
+    saveDialog = dialog("NEToolsSszorakSave","Save Layout",142)
+    layoutEdit = CreateFrame("EditBox","NEToolsSszorakLayoutName",saveDialog,"InputBoxTemplate")
+    layoutEdit:SetPoint("TOPLEFT",14,-39); layoutEdit:SetPoint("TOPRIGHT",-14,-39)
+    layoutEdit:SetHeight(25); layoutEdit:SetAutoFocus(false); layoutEdit:SetMaxLetters(48)
+    layoutEdit:SetScript("OnEnterPressed",commitSave)
+    layoutEdit:SetScript("OnEscapePressed",function() saveDialog:Hide() end)
+    saveHint = label(saveDialog,"GameFontHighlightSmall","TOPLEFT",saveDialog,"TOPLEFT",12,-76,"")
+    saveDialog:SetScript("OnHide",function() layoutEdit:ClearFocus() end)
+    button(saveDialog,"Save Named Layout",12,-101,148,commitSave)
+    layoutPicker = dialog("NEToolsSszorakLoad","Saved Layouts",247)
+    pickerHint = label(layoutPicker,"GameFontHighlightSmall","TOPLEFT",layoutPicker,"TOPLEFT",12,-44,"No saved layouts yet.")
+    pickerScroll = CreateFrame("ScrollFrame",nil,layoutPicker)
+    pickerScroll:SetPoint("TOPLEFT",10,-39)
+    pickerScroll:SetPoint("BOTTOMRIGHT",-10,9)
+    pickerScroll:EnableMouseWheel(true)
+    local pickerBody = CreateFrame("Frame",nil,pickerScroll)
+    pickerBody:SetSize(198,1)
+    pickerScroll:SetScrollChild(pickerBody)
+    pickerScroll:SetScript("OnMouseWheel",function(self,delta)
+        local max = math.max(0,pickerBody:GetHeight()-self:GetHeight())
+        self:SetVerticalScroll(math.max(0,math.min(max,self:GetVerticalScroll()-delta*54)))
+    end)
     status = label(panel, "GameFontHighlightSmall", "BOTTOMLEFT", panel, "BOTTOMLEFT", 11, 8)
     status:SetJustifyH("LEFT")
     status:SetJustifyV("BOTTOM")
     status:SetHeight(24)
     rosterScroll = CreateFrame("ScrollFrame", nil, panel)
-    rosterScroll:SetPoint("TOPLEFT", 12, -189)
+    rosterScroll:SetPoint("TOPLEFT", 12, -219)
     rosterScroll:EnableMouseWheel(true)
     rosterContent = CreateFrame("Frame", nil, rosterScroll)
     rosterContent:SetSize(panelWidth - 24, 1)
@@ -621,13 +771,13 @@ local function createWindow()
     layoutWindow()
 end
 function addon.OpenSszorakMap()
-    if not config().enabled and not incoming then
+    if not config().enabled and not incoming and not next(bank()) then
         notify("Enable Sszorak Map in NE Tools → Raid Tools.")
         return
     end
     local _, leader = roster()
     validateSession(leader)
-    if not config().enabled and not incoming then return end
+    if not config().enabled and not incoming and not next(bank()) then return end
     createWindow()
     frame:Show()
     frame:Raise()
@@ -637,12 +787,13 @@ end
 function addon.SetSszorakEnabled(enabled)
     config().enabled = enabled == true
     if enabled then
-        draft, moved = M.Copy(incoming or config().layout), {}
+        draft, moved = M.Canonical(incoming or config().layout), {}
+        draftInitialized, activeName = next(draft) ~= nil,nil
         addon.OpenSszorakMap()
     elseif frame then frame:Hide() end
 end
 function addon.SszorakStatus()
-    return config().enabled == true, incoming ~= nil and IsInRaid()
+    return config().enabled == true, (incoming ~= nil and IsInRaid()) or next(bank()) ~= nil
 end
 local events = CreateFrame("Frame")
 for _, event in ipairs({"PLAYER_LOGIN", "GROUP_ROSTER_UPDATE", "PLAYER_ENTERING_WORLD",
@@ -650,7 +801,8 @@ for _, event in ipairs({"PLAYER_LOGIN", "GROUP_ROSTER_UPDATE", "PLAYER_ENTERING_
     "CHAT_MSG_ADDON"}) do events:RegisterEvent(event) end
 events:SetScript("OnEvent", function(_, event, p, message, channel, sender)
     if event == "PLAYER_LOGIN" then
-        draft = M.Copy(config().layout)
+        draft = M.Canonical(config().layout)
+        draftInitialized = next(draft) ~= nil
         if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix and C_ChatInfo.SendAddonMessage then
             local ok, result = pcall(C_ChatInfo.RegisterAddonMessagePrefix, prefix)
             local success = Enum and Enum.RegisterAddonMessagePrefixResult and Enum.RegisterAddonMessagePrefixResult.Success
@@ -674,17 +826,25 @@ events:SetScript("OnEvent", function(_, event, p, message, channel, sender)
             end
         end
         if not publisher then return end
-        local received
-        pending[publisher.guid], received = M.Receive(pending[publisher.guid], message, GetTime())
+        local received, named
+        pending[publisher.guid], received, named = M.Receive(pending[publisher.guid], message, GetTime())
         if not received then return end
+        if named then
+            if storeLayout(named, received, publisher) then
+                if layoutPicker and layoutPicker:IsShown() then refreshPicker() end
+                if addon.RefreshSszorakSettings then addon.RefreshSszorakSettings() end
+            end
+            return
+        end
+        viewerLayout = nil
         incoming, incomingAuthor = received, publisher.name:gsub("%-.*$", "")
         if activeDrag then stopDrag(activeDrag, false) end
         if mayEdit() and canAssign(ownRow(rows)) then
             -- Keep locally moved coordinates when another editor sends an update.
             -- Untouched slot assignments come from their snapshot.
-            local nextDraft = M.FixedForRoster(rows, incoming)
+            local nextDraft = M.Canonical(incoming)
             M.PreserveAssignments(nextDraft, draft, moved)
-            draft = nextDraft
+            draft, draftInitialized = nextDraft, true
         end
         if addon.RefreshSszorakSettings then addon.RefreshSszorakSettings() end
         if not announced and not (frame and frame:IsShown()) then

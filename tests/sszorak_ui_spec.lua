@@ -6,6 +6,7 @@ function Frame:SetScript(k, v) self.scripts[k] = v end
 function Frame:Fire(k, ...) if self.scripts[k] then return self.scripts[k](self, ...) end end
 function Frame:RegisterEvent(k) self.events[k] = true end
 function Frame:SetText(v) self.text = v end
+function Frame:GetText() return self.text end
 function Frame:SetEnabled(v) self.enabled = v end
 function Frame:SetShown(v) if v then self:Show() else self:Hide() end end
 function Frame:Show() self.shown = true end
@@ -16,7 +17,7 @@ function Frame:SetSize(w,h) self.w, self.h = w,h end
 function Frame:SetHeight(v) self.h = v end
 function Frame:GetFrameLevel() return 10 end
 function Frame:GetSize() return self.w, self.h end
-function Frame:GetWidth() return self.w end
+function Frame:GetWidth() return self.w or 200 end
 function Frame:GetHeight() return self.h end
 function Frame:GetLeft() return 100 end
 function Frame:GetTop() return 800 end
@@ -25,6 +26,8 @@ function Frame:GetScale() return self.scale end
 function Frame:SetAlpha(a) self.alpha = a end
 function Frame:SetFont(_,size) self.fontSize = size end
 function Frame:SetVerticalScroll(v) self.scroll = v end
+function Frame:SetScrollChild(c) self.child=c end
+function Frame:GetScrollChild() return self.child end
 function Frame:GetVerticalScroll() return self.scroll or 0 end
 function Frame:GetEffectiveScale() return self.scale end
 function Frame:GetCenter() return 500, 400 end
@@ -74,7 +77,7 @@ function GetRaidRosterInfo(i)
 end
 local cursorX, cursorY = 568, 511
 function GetCursorPosition() return cursorX, cursorY end
-local function eq(a,b) assert(a==b,tostring(a).. " ~= "..tostring(b)) end
+local function eq(a,b) if a~=b then error(tostring(a).." ~= "..tostring(b),2) end end
 local function find(text, kind)
     for _, f in ipairs(frames) do if f.kind == kind and (not text or text==f.text) then return f end end
     error("Missing "..tostring(text))
@@ -91,10 +94,11 @@ addon.SetSszorakEnabled(true)
 local window = NEToolsSszorakWindow
 eq(window:IsShown(),true)
 eq(window.template,false)
-eq(math.floor(window.w * window.scale + .5),174)
+eq(window.scale,.60)
 eq(window.h,558)
-eq(find("Share / Update","Button"):IsShown(),false)
-local mode = find("Expand","Button")
+eq(find("Name size","FontString").text,"Name size")
+assert(find("13 pt","FontString"))
+local mode = find("Compact","Button")
 local panel = NEToolsSszorakRoster
 eq(panel:IsShown(),true)
 local toggle = NEToolsSszorakRosterToggle
@@ -108,7 +112,9 @@ eq(panel.point[4],0)
 toggle:Fire("OnClick"); eq(panel:IsShown(),false)
 toggle:Fire("OnClick"); eq(panel:IsShown(),true)
 mode:Fire("OnClick")
-eq(window.scale,.9)
+eq(math.floor(window.w * window.scale + .5),174)
+mode:Fire("OnClick")
+eq(window.scale,.60)
 local save = find("Save Layout","Button")
 local share = find("Share / Update","Button")
 eq(share.enabled,true)
@@ -118,6 +124,9 @@ local empty1 = find(1,"FontString").parent
 eq(empty1:IsShown(),false)
 for i=3,20 do rows[i] = {("Player-1234-%08X"):format(i),"Player"..i,"HomeRealm","MAGE"} end
 e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
+eq(empty20:IsShown(),true)
+local sync=find("Sync Roster","Button")
+sync:Fire("OnClick")
 eq(empty20:IsShown(),false)
 eq(share.enabled,true)
 rows[21] = {"Player-1234-00000015","Extra","HomeRealm","MAGE"}
@@ -144,22 +153,33 @@ local function dropAt(guid, slot)
     local b = rosterButton(guid)
     b:Fire("OnDragStart"); b:Fire("OnDragStop")
 end
+local function flush()
+    while #timers > 0 do table.remove(timers,1)() end
+end
+local function saveNamed(name)
+    save:Fire("OnClick")
+    eq(NEToolsSszorakSave:IsShown(),true)
+    NEToolsSszorakLayoutName:SetText(name)
+    NEToolsSszorakLayoutName:Fire("OnEnterPressed")
+    eq(NEToolsSszorakSave:IsShown(),false)
+    flush()
+end
 dropAt(guidA,2)
-save:Fire("OnClick")
+saveNamed("First team")
 local point = AutosplitCharDB.sszorak.layout[guidA]
 eq(point.slot,2); eq(point.x,528); eq(point.y,831)
 eq(AutosplitCharDB.sszorak.layout[guidB].slot,1)
 cursorX,cursorY=5,5
 local outside=rosterButton(guidA)
 outside:Fire("OnDragStart"); outside:Fire("OnDragStop")
-save:Fire("OnClick")
+saveNamed("First team")
 eq(AutosplitCharDB.sszorak.layout[guidA].slot,2)
 dropAt(guidA,1)
 local slider = find(nil,"Slider")
 slider:Fire("OnMouseDown")
 slider:Fire("OnValueChanged",105)
 eq(AutosplitCharDB.sszorak.size,105)
-eq(window.scale,.9)
+eq(window.scale,.60)
 slider:Fire("OnMouseUp")
 eq(window.scale,1.05)
 local nameSlider
@@ -174,12 +194,15 @@ local grip
 for _, f in ipairs(frames) do if f.kind=="Frame" and f.parent==window and f.scripts.OnDragStart and f:IsShown() then grip=f end end
 grip:Fire("OnDragStart");grip:Fire("OnDragStop")
 assert(AutosplitCharDB.sszorak.x and AutosplitCharDB.sszorak.y)
+local namedPackets=sent
+sent={}
 share:Fire("OnClick")
 while #timers > 0 do table.remove(timers,1)() end
 assert(#sent>=3)
 for _, p in ipairs(sent) do eq(p[1],"NET_SSZ1");eq(p[3],"RAID") end
 addon.SetSszorakEnabled(false)
 self=guidB
+AutosplitCharDB.sszorak.layouts={}
 for _, p in ipairs(sent) do e:Fire("OnEvent","CHAT_MSG_ADDON",p[1],p[2],p[3],"Leader-WrongRealm") end
 local _, shared=addon.SszorakStatus();eq(shared,false)
 for i=1,#sent-1 do local p=sent[i];e:Fire("OnEvent","CHAT_MSG_ADDON",p[1],p[2],p[3],"Leader-OtherRealm") end
@@ -228,6 +251,19 @@ eq(panel:IsShown(),true)
 eq(find("Map Settings","FontString").parent,panel)
 eq(rosterButton(guidB).parent.parent:IsShown(),false)
 eq(share:IsShown(),false)
+for _, row in ipairs(namedPackets) do
+    e:Fire("OnEvent","CHAT_MSG_ADDON",row[1],row[2],row[3],"Leader-OtherRealm")
+end
+eq(AutosplitCharDB.sszorak.layouts[guidA..":first team"].name,"First team")
+find("Load Layout","Button"):Fire("OnClick")
+eq(NEToolsSszorakLoad:IsShown(),true)
+find("First team  (Leader)","Button"):Fire("OnClick")
+eq(NEToolsSszorakLoad:IsShown(),false)
+eq(mapMarker(guidB).number.text,1)
+for _, row in ipairs(sent) do
+    e:Fire("OnEvent","CHAT_MSG_ADDON",row[1],row[2],row[3],"Leader-OtherRealm")
+end
+eq(mapMarker(guidB).number.text,2)
 nameSlider:Fire("OnValueChanged",17)
 eq(AutosplitCharDB.sszorak.nameSize,17)
 toggle:Fire("OnClick")
@@ -246,15 +282,15 @@ eq(share.enabled,true)
 eq(rosterButton(guidA).alpha,1)
 eq(rosterButton(guidB).alpha,1)
 dropAt(guidB,5)
-save:Fire("OnClick")
+saveNamed("First team")
 eq(AutosplitCharDB.sszorak.layout[guidB].slot,5)
-local layout = addon.SszorakModel.Copy(AutosplitCharDB.sszorak.layout)
+local layout = {}
 layout[guidA]=addon.SszorakModel.DefaultSpot(6)
 layout[guidB]=addon.SszorakModel.DefaultSpot(7)
 for _,packet in ipairs(assert(addon.SszorakModel.Encode(layout,123))) do
     e:Fire("OnEvent","CHAT_MSG_ADDON","NET_SSZ1",packet,"RAID","Leader-OtherRealm")
 end
-save:Fire("OnClick")
+saveNamed("First team")
 eq(AutosplitCharDB.sszorak.layout[guidA].slot,6)
 eq(AutosplitCharDB.sszorak.layout[guidB].slot,5)
 local start=#sent
@@ -285,4 +321,23 @@ start=#sent
 share:Fire("OnClick")
 eq(#sent,start)
 raid=false;e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
-_,shared=addon.SszorakStatus();eq(shared,false)
+_,shared=addon.SszorakStatus();eq(shared,true)
+
+
+-- An editor loading a plan with one absent player sees the vacated spot empty.
+raid=true; self=guidA; rows[2]={"Player-1235-00000090","Replacement","HomeRealm","MAGE"}
+e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
+addon.SetSszorakEnabled(true)
+find("Load Layout","Button"):Fire("OnClick")
+find("First team  (Leader)","Button"):Fire("OnClick")
+eq(empty1:IsShown(),true)
+eq(mapMarker(guidA).number.text,2)
+eq(rosterButton(rows[2][1]).number.text,"--")
+find("Sync Roster","Button"):Fire("OnClick")
+eq(empty1:IsShown(),false)
+eq(mapMarker(guidA).number.text,2)
+eq(mapMarker(rows[2][1]).number.text,1)
+save:Fire("OnClick")
+NEToolsSszorakLayoutName:SetText("  ")
+NEToolsSszorakLayoutName:Fire("OnEnterPressed")
+eq(NEToolsSszorakSave:IsShown(),true)

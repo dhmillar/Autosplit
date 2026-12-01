@@ -13,7 +13,7 @@ if(!$version -or !$interface -or [int]$interface -lt 120000 -or [int]$interface 
 foreach($line in ($toc -split '\r?\n')){if($line -match '\.(lua|xml)$' -and $line -notin $names){throw "Unpackaged TOC entry: $line"}}
 if(!$OutputDirectory){$OutputDirectory=Join-Path $root 'dist'}
 $null=New-Item -ItemType Directory -Path $OutputDirectory -Force
-$zip=Join-Path $OutputDirectory "Autosplit-$version.zip"
+$zip=Join-Path $OutputDirectory "NE-Tools-$version.zip"
 if(Test-Path -LiteralPath $zip){throw 'Destination already exists'}
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::CreateFromDirectory($addon,$zip,[IO.Compression.CompressionLevel]::Optimal,$true)

@@ -1,4 +1,4 @@
-# NE Tools (Night Eternal Tools) 1.2.14
+# NE Tools (Night Eternal Tools) 1.2.15
 
 Hold **Ctrl** and **left-click or right-click** a stack in your bags. NE Tools opens a quantity window filled with the number of items currently in that stack. Change the number if desired, then click **Split** (or press Enter).
 
@@ -16,7 +16,7 @@ For a full split, the final item stays in the original slot. The default quantit
 
 Target: **WoW Retail 12.1.5**, interface **120105**. Supports Blizzard's combined and individual bags and Baganator's live inventory buttons. Classic and other inventory replacements are not qualified.
 
-Extract `dist/Autosplit-1.2.14.zip` into your WoW Retail `Interface/AddOns` folder. The result must be:
+Extract `dist/NE-Tools-1.2.15.zip` into your WoW Retail `Interface/AddOns` folder. The result must be:
 
 ```text
 World of Warcraft/_retail_/Interface/AddOns/Autosplit/Autosplit.toc
@@ -77,10 +77,10 @@ API and bag-button behavior were checked against the [WoW UI source](https://git
 
 ## Sszorak Map
 
-Open **NE Tools → Raid Tools → Sszorak Map** (off by default), or reopen it with **/netools sszorak**. This is an assignment map, not a live player locator. Press /ne to open NE Tools, or /ne sszorak for the map. The raid leader and assistants can edit the roster, which fills the 20 numbered Mythic spots, with empty spots visible. Drag a player name onto one of the fixed circles. Dropping on an occupied circle swaps the assignments. A filled circle uses its assigned player's class color. Raids with more than 20 must reduce their roster before assigning or sharing spots. Map labels shorten to 4–7 characters as the map shrinks. The roster and hover tooltip keep full names. Use **Save Layout** to keep the layout for the same characters across normal reloads and logouts.
+Open **NE Tools → Raid Tools → Sszorak Map** (off by default), or reopen it with **/netools sszorak**. This is an assignment map, not a live player locator. Press /ne to open NE Tools, or /ne sszorak for the map. The raid leader and assistants can edit the roster, which fills the 20 numbered Mythic spots, with empty spots visible. Drag a player name onto one of the fixed circles. Dropping on an occupied circle swaps the assignments. A filled circle uses its assigned player's class color. Raids with more than 20 must reduce their roster before assigning or sharing spots. Map labels shorten to 4–7 characters as the map shrinks. The roster and hover tooltip keep full names. Use **Save Layout** and enter a name to keep the layout and send a copy to current raid members running 1.2.15 or later. **Load Layout** opens your own and shared saves. Missing raiders leave empty spots; **Sync Roster** fills those spots with new players without moving returning raiders.
 
-Use **Share / Update** before the pull to save and send the complete layout to the current raid. Updated NE Tools clients get a local notice the first time and can view the shared layout with **/netools sszorak** without turning on editing. In view mode your own spot is fully visible with a gold outline; other circles and names are 70% transparent. The raid leader or an assistant can send another update after adjusting spots or after members join; raid members without assist privileges are view-only. No layout is sent automatically.
+Use **Share / Update** before the pull to save and send the complete layout to the current raid. Updated NE Tools clients get a local notice the first time and can view the shared layout with **/netools sszorak** without turning on editing. In view mode your own spot is fully visible with a gold outline; other circles and names are 70% transparent. The raid leader or an assistant can send another update after adjusting spots or after members join; raid members without assist privileges are view-only. A named save sends the saved copy without changing anyone else's live view. **Share / Update** sends the live assignments separately.
 
-The borderless map opens at minimap size by default, where all assigned names are visible with four-character labels. Use **Expand** in the right roster panel for the editor. Use the gear in the top-right of the map for personal sizing controls. Only raid leaders and assistants see the roster and assignment controls. **Expanded map size** applies after releasing the slider and **Name size** adjusts the names independently. **Compact** returns to the minimap-sized map. Use **Unlock** to drag the title bar and **Lock** to keep it in place. Mode, size and placement are saved per character. Everyone needs 1.2.7 or later to receive assistant-published updates.
+The borderless map opens at 60% with 13 pt names by default. Compact mode shows four-character labels. Use **Expand** in the right roster panel for the editor. Use the gear in the top-right of the map for personal sizing controls. Only raid leaders and assistants see the roster and assignment controls. **Expanded map size** applies after releasing the slider and **Name size** adjusts the names independently. **Compact** returns to the minimap-sized map. Use **Unlock** to drag the title bar and **Lock** to keep it in place. Mode, size and placement are saved per character. Everyone needs 1.2.7 or later to receive assistant-published updates.
 
 Arena and boss artwork: World of Warcraft (Blizzard Entertainment). The arena image is aligned to the raid leader's reference. Clean arena source: [Sidestreet Sloots](https://www.sidestreetsloots.com/raid-guides/venomous-abyss/sszorak), which credits Blizzard game assets via Raidstrats.

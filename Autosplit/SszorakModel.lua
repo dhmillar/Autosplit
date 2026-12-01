@@ -71,7 +71,8 @@ end
 
 -- Small atomic snapshots. Only the current leader may start/finish one
 -- (enforced at the client boundary); the wire format never contains names.
-function M.Encode(layout, serial)
+function M.Encode(layout, serial, name)
+    if name and not M.LayoutName(name) then return end
     if not integer(serial, 1, 2147483647) then return end
     local rows, taken = {}, {}
     for key, spot in pairs(layout) do
@@ -82,7 +83,7 @@ function M.Encode(layout, serial)
     if #rows == 0 or #rows > M.Capacity then return end
     table.sort(rows)
     local header = ("%d:"):format(serial)
-    local packets = {"B:" .. header .. #rows}
+    local packets = {name and ("S:" .. header .. #rows .. ":" .. M.LayoutName(name)) or ("B:" .. header .. #rows)}
     local chunk = "D:" .. header
     local prefix = #chunk
     for _, row in ipairs(rows) do
@@ -98,19 +99,26 @@ function M.Encode(layout, serial)
 end
 function M.Receive(state, message, now)
     if type(message) ~= "string" or #message > 244 then return state end
-    local kind, serial, payload = message:match("^([BDE]):(%d+):(.*)$")
+    local kind, serial, payload = message:match("^([BSDE]):(%d+):(.*)$")
     serial = tonumber(serial)
     if not integer(serial, 1, 2147483647) then return state end
-    if kind == "B" then
-        local total = payload:match("^%d+$") and tonumber(payload)
+    if kind == "B" or kind == "S" then
+        local total, name
+        if kind == "S" then
+            local count, raw = payload:match("^(%d+):(.*)$")
+            total, name = tonumber(count), M.LayoutName(raw)
+            if not name then return state end
+        else
+            total = payload:match("^%d+$") and tonumber(payload)
+        end
         if integer(total, 1, M.Capacity) then
-            return {serial = serial, total = total, expires = now + 12, layout = {}, slots = {}, count = 0}
+            return {serial = serial, total = total, expires = now + 12, layout = {}, slots = {}, count = 0, name = name}
         end
         return state
     end
     if not state or state.expires < now or state.serial ~= serial then return state end
     if kind == "E" then
-        if payload == "" and state.count == state.total then return nil, state.layout end
+        if payload == "" and state.count == state.total then return nil, state.layout, state.name end
         return nil
     end
     if payload == "" or payload:sub(1, 1) == ";" or payload:sub(-1) == ";" or payload:find(";;", 1, true) then return nil end
@@ -138,13 +146,13 @@ end
 
 function M.Assign(layout, guid, target)
     local source, goal = layout[guid], M.DefaultSpot(target)
-    if not source or not goal or source.slot == target then return end
+    if not M.ValidGUID(guid) or not goal or (source and source.slot == target) then return end
     local other
     for key, spot in pairs(layout) do
         if spot.slot == target then other = key; break end
     end
     layout[guid] = goal
-    if other then layout[other] = M.DefaultSpot(source.slot) end
+    if other then layout[other] = source and M.DefaultSpot(source.slot) or nil end
     return true, other
 end
 
@@ -169,4 +177,48 @@ function M.MapLabel(name, scale)
         if #units == limit then return table.concat(units) end
     end
     return name
+end
+
+function M.Canonical(layout)
+    local result, taken = {}, {}
+    for key, spot in pairs(M.Copy(layout)) do
+        if not taken[spot.slot] then
+            result[key], taken[spot.slot] = M.DefaultSpot(spot.slot), true
+        end
+    end
+    return result
+end
+
+function M.SyncRoster(roster, layout)
+    if #roster > M.Capacity then return end
+    layout = M.Canonical(layout)
+    local result, present, occupied, preferred = {}, {}, {}, {}
+    for _, row in ipairs(roster) do
+        present[row.guid] = true
+        if layout[row.guid] then
+            local spot = layout[row.guid]
+            result[row.guid], occupied[spot.slot] = spot, true
+        end
+    end
+    for guid, spot in pairs(layout) do if not present[guid] then preferred[#preferred+1] = spot.slot end end
+    table.sort(preferred)
+    for slot = 1, M.Capacity do
+        local isPreferred
+        for _, x in ipairs(preferred) do if x == slot then isPreferred = true; break end end
+        if not occupied[slot] and not isPreferred then preferred[#preferred+1] = slot end
+    end
+    local nextSlot, added = 1, 0
+    for _, row in ipairs(roster) do
+        if not result[row.guid] then
+            result[row.guid] = M.DefaultSpot(preferred[nextSlot])
+            nextSlot, added = nextSlot + 1, added + 1
+        end
+    end
+    return result, added
+end
+
+function M.LayoutName(name)
+    if type(name) ~= "string" then return end
+    name = name:match("^%s*(.-)%s*$")
+    if name ~= "" and #name <= 48 and not name:find("[%c|]") then return name end
 end
