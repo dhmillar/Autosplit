@@ -11,7 +11,7 @@ NE Tools (Night Eternal Tools, formerly Autosplit) breaks a stack into individua
 
 For WoW Retail 12.1.5 (interface 120105). Supports Blizzard's bags and optional Baganator integration, not Classic or Forever. Existing character settings stay in place.
 
-Open with /netools, /as, or the NE minimap button. The General tab controls the minimap button; bags and raid giveaway are under Autosplit. Existing installs keep their settings and trade history. See the [user guide](Autosplit/README.md) for controls, safety checks and trade limitations.
+Click the NE minimap button to open General, or use /ne, /netools, or /as to toggle the window. The General tab controls the minimap button; bags and raid giveaway are under Autosplit. Existing installs keep their settings and trade history. See the [user guide](Autosplit/README.md) for controls, safety checks and trade limitations.
 
 ## Build and test
 

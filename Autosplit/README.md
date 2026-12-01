@@ -1,4 +1,4 @@
-# NE Tools (Night Eternal Tools) 1.2.8
+# NE Tools (Night Eternal Tools) 1.2.9
 
 Hold **Ctrl** and **left-click or right-click** a stack in your bags. NE Tools opens a quantity window filled with the number of items currently in that stack. Change the number if desired, then click **Split** (or press Enter).
 
@@ -16,7 +16,7 @@ For a full split, the final item stays in the original slot. The default quantit
 
 Target: **WoW Retail 12.1.5**, interface **120105**. Supports Blizzard's combined and individual bags and Baganator's live inventory buttons. Classic and other inventory replacements are not qualified.
 
-Extract `dist/Autosplit-1.2.8.zip` into your WoW Retail `Interface/AddOns` folder. The result must be:
+Extract `dist/Autosplit-1.2.9.zip` into your WoW Retail `Interface/AddOns` folder. The result must be:
 
 ```text
 World of Warcraft/_retail_/Interface/AddOns/Autosplit/Autosplit.toc
@@ -32,7 +32,7 @@ Start WoW and enable **NE Tools** in the AddOns list. If WoW was already running
 
 ## Minimap button and raid giveaway
 
-Click the circular **NE** minimap button, or type **`/as`** (also **`/autosplit`**), to open the bag and giveaway menu. Drag the minimap button to reposition it. Under General, you can hide the button or reset its position. The Autosplit tab contains bag splitting, giveaway controls, Remaining players and Unconfirmed. Use /netools to reopen the menu if the button is hidden.
+Click the circular **NE** minimap button to open **General**. The bag and giveaway tools are under **Autosplit**. Drag the minimap button to reposition it. Under General, you can hide the button or reset its position. The Autosplit tab contains bag splitting, giveaway controls, Remaining players and Unconfirmed. Use /netools to reopen the menu if the button is hidden.
 
 The menu shows your backpack and equipped bags, including empty slots and stack counts. Click an item in this view, or drag an item from your bags into the giveaway selection slot. Dropping selects a template and returns the actual item to your bags. Selection enables the giveaway. Use **Pause giveaway** or **Clear item** to stop it; these controls retain recipient history. Ctrl-clicking a stack in the bag view opens the original quantity dialog.
 

@@ -345,9 +345,18 @@ raidTest("/as defaults to remaining players with an explicit no-item state", fun
     eq(AutosplitMainWindow.remainingEmpty:GetText(), "Choose a giveaway item first.")
     eq(AutosplitMainWindow.remainingEmpty:IsShown(), true)
 end)
-raidTest("minimap click toggles the same window", function()
-    AutosplitMinimapButton:Fire("OnClick"); eq(AutosplitMainWindow:IsShown(), false)
-    AutosplitMinimapButton:Fire("OnClick"); eq(AutosplitMainWindow:IsShown(), true)
+raidTest("minimap click opens General, even from Autosplit", function()
+    local window = AutosplitMainWindow
+    local before = scans
+    AutosplitMinimapButton:Fire("OnClick")
+    eq(window:IsShown(), true)
+    eq(window.generalPanel:IsShown(), true)
+    eq(window.autosplitPanel:IsShown(), false)
+    eq(scans, before)
+    AutosplitMinimapButton:Fire("OnClick"); eq(window:IsShown(), false)
+    AutosplitMinimapButton:Fire("OnClick"); eq(window:IsShown(), true)
+    eq(window.generalPanel:IsShown(), true)
+    window.autosplitTab:Fire("OnClick")
 end)
 raidTest("General separates display settings without scanning Autosplit bags", function()
     local window = AutosplitMainWindow
