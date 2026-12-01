@@ -43,3 +43,12 @@ eq(M.DefaultSpot(21),nil,"No 21st marker")
 eq(M.Receive(nil,"B:9:21",0),nil,"Oversize network snapshot rejected")
 roster[21] = {guid="Player-12-00123456"}
 eq(next(M.Reconcile(roster,original)),nil,"Oversize roster not silently truncated")
+local name = "ABCDEFGHIJKL"
+eq(M.MapLabel(name,.25),"ABCD")
+eq(M.MapLabel(name,.60),"ABCDE")
+eq(M.MapLabel(name,.70),"ABCDEF")
+eq(M.MapLabel(name,.80),"ABCDEFG")
+eq(M.MapLabel(name,.90),name)
+eq(M.MapLabel("Bob",.25),"Bob")
+local umlaut = string.char(195,133)
+eq(M.MapLabel("One"..umlaut.."Six",.25),"One"..umlaut)

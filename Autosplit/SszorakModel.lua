@@ -156,3 +156,17 @@ function M.PreserveAssignments(layout, previous, touched)
     table.sort(ordered, function(a,b) return previous[a].slot < previous[b].slot end)
     for _, guid in ipairs(ordered) do M.Assign(layout, guid, previous[guid].slot) end
 end
+
+-- Use actual rendered scale, including compact mode and screen-fit constraints.
+-- Match complete UTF-8 characters rather than cutting a multibyte name in half.
+function M.MapLabel(name, scale)
+    local limit = scale < .50 and 4 or scale < .67 and 5 or
+        scale < .78 and 6 or scale < .90 and 7
+    if not limit then return name end
+    local units = {}
+    for char in name:gmatch("[^%z\128-\191][\128-\191]*") do
+        units[#units + 1] = char
+        if #units == limit then return table.concat(units) end
+    end
+    return name
+end
