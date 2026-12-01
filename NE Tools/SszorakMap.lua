@@ -6,6 +6,7 @@ local header, panel, panelToggle, editButton, rosterScroll, rosterContent, ghost
 local rosterAllowed, panelTitle, sync, verify, load, saveDialog, layoutEdit, saveHint
 local layoutPicker, pickerScroll, pickerHint, pickerButtons = nil,nil,nil,{}
 local draftInitialized, activeName, editMode
+local draftMembers = {}
 local rosterCount, previousRowHeight = 0, nil
 local rosterRows, panelWidth, scrollOffset, resizing = {}, 236, 0, false
 local tokens, empty, draft, incoming = {}, {}, {}, nil
@@ -23,9 +24,44 @@ local function config()
     if type(AutosplitCharDB.sszorak) ~= "table" then AutosplitCharDB.sszorak = {} end
     return AutosplitCharDB.sszorak
 end
-local function setDraft(layout)
+local function memberIdentity(entry)
+    if type(entry) ~= "table" then return end
+    return M.Member(public(entry.name,"string"), public(entry.class,"string"))
+end
+local function memberCache()
+    local db = config()
+    if type(db.members) ~= "table" then db.members = {} end
+    return db.members
+end
+local function lookupMember(guid)
+    if not GetPlayerInfoByGUID then return end
+    local ok, _, class, _, _, _, name, realm = pcall(GetPlayerInfoByGUID,guid)
+    if not ok then return end
+    name, realm = public(name,"string"), public(realm,"string")
+    if not name or name == "" or name == UNKNOWNOBJECT then return end
+    if not name:find("-",1,true) and realm and realm ~= "" then name = name .. "-" .. realm end
+    return M.Member(name,public(class,"string"))
+end
+local function snapshotMembers(layout, preferred, allowLookup)
+    local cache, result = memberCache(), {}
+    if type(preferred) ~= "table" then preferred = nil end
+    for guid in pairs(layout) do
+        local cached = memberIdentity(cache[guid])
+        local member = memberIdentity(preferred and preferred[guid]) or cached
+        if allowLookup and (not member or not (member.class or (cached and cached.class))) then
+            local known = lookupMember(guid)
+            if known then cached, cache[guid] = known, known end
+        end
+        if member and not member.class and cached then member.class = cached.class end
+        if member or cached then result[guid] = member or cached end
+    end
+    return result
+end
+local function setDraft(layout, members)
     draft, draftInitialized = M.Canonical(layout), true
-    config().layout = M.Canonical(draft)
+    draftMembers = snapshotMembers(draft,members or draftMembers,true)
+    local db = config()
+    db.layout, db.layoutMembers = M.Canonical(draft), draftMembers
 end
 local function rememberMembers(rows)
     local db = config()
@@ -227,6 +263,7 @@ local function rowTooltip(source)
     GameTooltip:SetOwner(source, "ANCHOR_RIGHT")
     GameTooltip:SetText(row.name)
     if row.own then GameTooltip:AddLine("Your assigned position", 0.5, 1, 0.8) end
+    if row.absent then GameTooltip:AddLine("Saved assignment; player is not in the current raid.", .8,.85,.84,true) end
     if mayModify() and not row.absent then GameTooltip:AddLine("Drag the name onto a circle.", 0.8, 0.85, 0.84) end
     GameTooltip:Show()
 end
@@ -312,7 +349,7 @@ refresh = function(message)
     local provisional
     if (edit or mayEdit()) and not draftInitialized and #rows > 0 then
         if complete and not overCapacity then
-            setDraft(M.SyncRoster(rows,{}))
+            setDraft((M.SyncRoster(rows,{})))
         else
             local first = {}
             for i=1,math.min(#rows,M.Capacity) do first[i] = rows[i] end
@@ -323,13 +360,18 @@ refresh = function(message)
     local editing = edit and mayModify() and complete and not overCapacity
     local layout = provisional or (draftInitialized and draft)
     local members = rememberMembers(rows)
+    if draftInitialized then
+        -- Fill holes in upgraded saves when the client can identify a player.
+        draftMembers = snapshotMembers(draft,draftMembers,false)
+        config().layoutMembers = draftMembers
+    end
     local ownGUID = public(UnitGUID("player"),"string")
     local displayRows, seen = {}, {}
     for i, row in ipairs(rows) do displayRows[i], seen[row.guid] = row, true end
     for guid in pairs(layout or {}) do
         if not seen[guid] then
-            local member = type(members[guid]) == "table" and members[guid]
-            displayRows[#displayRows+1] = {guid=guid, name=member and public(member.name,"string") or "Assigned",
+            local member = draftMembers[guid] or memberIdentity(members[guid])
+            displayRows[#displayRows+1] = {guid=guid, name=member and member.name or "Unknown player",
                 class=member and member.class, own=guid == ownGUID, absent=true}
         end
     end
@@ -424,7 +466,7 @@ local function bankEntries()
     end)
     return entries
 end
-local function storeLayout(name, spots, publisher)
+local function storeLayout(name, spots, publisher, identities)
     name = M.LayoutName(name)
     if not name or not next(spots) then return end
     local key = (publisher and publisher.guid or "local") .. ":" .. name:lower()
@@ -434,7 +476,9 @@ local function storeLayout(name, spots, publisher)
         for _ in pairs(layouts) do count=count+1 end
         if count >= 120 then return end
     end
-    layouts[key] = {name=name, spots=M.Canonical(spots), author=publisher and publisher.name or nil}
+    local canonical = M.Canonical(spots)
+    layouts[key] = {name=name, spots=canonical, author=publisher and publisher.name or nil,
+        members=snapshotMembers(canonical,identities,true)}
     return true
 end
 local function capture(forSave)
@@ -457,7 +501,7 @@ local function sendLayout(layout, name)
         return
     end
     serial = serial % 2147483646 + 1
-    local packets = M.Encode(layout, serial, name)
+    local packets = M.Encode(layout, serial, name, snapshotMembers(layout,draftMembers,true))
     if not packets then refresh("No assignments to share."); return end
     generation = generation + 1
     local ticket, partyCategory = generation, LE_PARTY_CATEGORY_INSTANCE
@@ -501,11 +545,11 @@ local function commitSave()
     if not name then saveHint:SetText("Enter a layout name (1–48 bytes; no |)."); return end
     local layout, canSend = capture(true)
     if not layout or not next(layout) then saveHint:SetText("There are no assignments to save."); return end
-    if not storeLayout(name, layout) then saveHint:SetText("No room for another saved layout."); return end
+    rememberMembers(roster())
+    if not storeLayout(name, layout, nil, draftMembers) then saveHint:SetText("No room for another saved layout."); return end
     saveDialog:Hide()
     setDraft(layout)
     activeName = name
-    rememberMembers(roster())
     if canSend then sendLayout(layout, name)
     else refresh("Saved locally. The full raid roster is not ready to receive it.") end
 end
@@ -549,7 +593,9 @@ end
 local function chooseLayout(key)
     local entry = bank()[key]
     if not entry then return end
-    setDraft(entry.spots)
+    rememberMembers(roster())
+    setDraft(entry.spots, type(entry.members) == "table" and entry.members or {})
+    entry.members = snapshotMembers(draft,draftMembers,false)
     moved, activeName = {},entry.name
     layoutPicker:Hide()
     refresh("Loaded " .. entry.name .. ".")
@@ -998,6 +1044,7 @@ events:SetScript("OnEvent", function(_, event, p, message, channel, sender)
         db.compact = nil
         draft = M.Canonical(config().layout)
         draftInitialized = type(db.layout) == "table"
+        draftMembers = snapshotMembers(draft,type(db.layoutMembers) == "table" and db.layoutMembers or nil,true)
         if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix and C_ChatInfo.SendAddonMessage then
             local ok, result = pcall(C_ChatInfo.RegisterAddonMessagePrefix, prefix)
             local success = Enum and Enum.RegisterAddonMessagePrefixResult and Enum.RegisterAddonMessagePrefixResult.Success
@@ -1022,12 +1069,12 @@ events:SetScript("OnEvent", function(_, event, p, message, channel, sender)
             end
         end
         if not publisher then return end
-        local received, named
-        pending[publisher.guid], received, named = M.Receive(pending[publisher.guid], message, GetTime())
+        local received, named, identities
+        pending[publisher.guid], received, named, identities = M.Receive(pending[publisher.guid], message, GetTime())
         if not received then return end
         rememberMembers(rows)
         if named then
-            if storeLayout(named, received, publisher) then
+            if storeLayout(named, received, publisher, identities) then
                 if layoutPicker and layoutPicker:IsShown() then refreshPicker() end
                 if addon.RefreshSszorakSettings then addon.RefreshSszorakSettings() end
             end
@@ -1040,9 +1087,13 @@ events:SetScript("OnEvent", function(_, event, p, message, channel, sender)
             -- Untouched slot assignments come from their snapshot.
             local nextDraft = M.Canonical(incoming)
             M.PreserveAssignments(nextDraft, draft, moved)
-            setDraft(nextDraft)
+            local combined = snapshotMembers(incoming,identities,true)
+            for guid in pairs(moved) do
+                if draftMembers[guid] then combined[guid] = draftMembers[guid] end
+            end
+            setDraft(nextDraft,combined)
         else
-            setDraft(incoming)
+            setDraft(incoming,identities)
             moved = {}
         end
         activeName = nil

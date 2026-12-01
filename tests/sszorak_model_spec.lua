@@ -70,6 +70,26 @@ for _,data in ipairs(M.Encode(saved,192,"Mythic: Run One")) do
 end
 eq(storedName,"Mythic: Run One")
 eq(result[playerB].slot,17)
+local identity = {[playerA]={name="Café-HomeRealm",class="PALADIN"},
+    [playerB]={name="Absent-OtherRealm",class="MAGE"},
+    [newPlayer]={name="Stranger",class="MAGE"}}
+local received; staged = nil
+for _, packet in ipairs(M.Encode(saved,193,"Full team",identity)) do
+    assert(#packet <= 244)
+    staged,result,storedName,received = M.Receive(staged,packet,9)
+end
+eq(received[playerA].name,identity[playerA].name)
+eq(received[playerB].class,"MAGE")
+eq(received[newPlayer],nil)
+eq(M.Member("|Hlink","MAGE"),nil)
+staged = nil
+for _, packet in ipairs(M.Encode(saved,194,"Full team",identity)) do
+    if not packet:match("^I:") then
+        staged,result,storedName,received = M.Receive(staged,packet,9)
+    end
+end
+eq(result[playerB].slot,17,"Position packets remain independent of labels")
+eq(next(received),nil)
 
 local minX,minY,maxX,maxY=1e9,1e9,0,0
 for slot=1,M.Capacity do

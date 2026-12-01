@@ -69,9 +69,13 @@ function M.Reconcile(roster, previous)
     return result
 end
 
--- Small atomic snapshots. Only the current leader may start/finish one
--- (enforced at the client boundary); the wire format never contains names.
-function M.Encode(layout, serial, name)
+-- Send player labels separately so older clients can still load the positions.
+function M.Member(name, class)
+    if type(name) ~= "string" or #name == 0 or #name > 92 or name:find("[%c|,;]") then return end
+    class = type(class) == "string" and #class <= 16 and class:match("^[A-Z]+$") and class or nil
+    return {name=name, class=class}
+end
+function M.Encode(layout, serial, name, members)
     if name and not M.LayoutName(name) then return end
     if not integer(serial, 1, 2147483647) then return end
     local rows, taken = {}, {}
@@ -94,12 +98,29 @@ function M.Encode(layout, serial, name)
         chunk = chunk .. (#chunk == prefix and "" or ";") .. row
     end
     packets[#packets + 1] = chunk
+    local identities = {}
+    for key in pairs(layout) do
+        local identity = members and members[key]
+        local member = type(identity) == "table" and M.Member(identity.name,identity.class)
+        if member then identities[#identities+1] = key .. "," .. (member.class or "") .. "," .. member.name end
+    end
+    table.sort(identities)
+    local identHeader = "I:" .. header
+    chunk = identHeader
+    for _, row in ipairs(identities) do
+        if #chunk + #row + 1 > 244 then
+            packets[#packets+1] = chunk
+            chunk = identHeader
+        end
+        chunk = chunk .. (chunk == identHeader and "" or ";") .. row
+    end
+    if chunk ~= identHeader then packets[#packets+1] = chunk end
     packets[#packets + 1] = "E:" .. header
     return packets
 end
 function M.Receive(state, message, now)
     if type(message) ~= "string" or #message > 244 then return state end
-    local kind, serial, payload = message:match("^([BSDE]):(%d+):(.*)$")
+    local kind, serial, payload = message:match("^([BSDIE]):(%d+):(.*)$")
     serial = tonumber(serial)
     if not integer(serial, 1, 2147483647) then return state end
     if kind == "B" or kind == "S" then
@@ -112,14 +133,24 @@ function M.Receive(state, message, now)
             total = payload:match("^%d+$") and tonumber(payload)
         end
         if integer(total, 1, M.Capacity) then
-            return {serial = serial, total = total, expires = now + 12, layout = {}, slots = {}, count = 0, name = name}
+            return {serial = serial, total = total, expires = now + 12, layout = {}, slots = {}, count = 0, name = name, members = {}}
         end
         return state
     end
     if not state or state.expires < now or state.serial ~= serial then return state end
     if kind == "E" then
-        if payload == "" and state.count == state.total then return nil, state.layout, state.name end
+        if payload == "" and state.count == state.total then return nil, state.layout, state.name, state.members end
         return nil
+    end
+    if kind == "I" then
+        for row in payload:gmatch("[^;]+") do
+            local key, class, name = row:match("^([^,]+),([^,]*),([^,]+)$")
+            if key and state.layout[key] then
+                local member = M.Member(name,class)
+                if member then state.members[key] = member end
+            end
+        end
+        return state
     end
     if payload == "" or payload:sub(1, 1) == ";" or payload:sub(-1) == ";" or payload:find(";;", 1, true) then return nil end
     for row in payload:gmatch("[^;]+") do

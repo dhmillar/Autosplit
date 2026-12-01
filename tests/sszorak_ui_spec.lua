@@ -250,6 +250,7 @@ local function mapMarker(guid)
 end
 eq(mapMarker(guidA).alpha,.70)
 eq(mapMarker(guidB).alpha,1)
+local mapMarkerParent = mapMarker(guidA).parent
 local dim
 for _, f in ipairs(frames) do if f.kind=="Slider" and f.settingKey=="dimPercent" then dim=f end end
 assert(dim)
@@ -289,6 +290,7 @@ for _, row in ipairs(namedPackets) do
     e:Fire("OnEvent","CHAT_MSG_ADDON",row[1],row[2],row[3],"Leader-OtherRealm")
 end
 eq(AutosplitCharDB.sszorak.layouts[guidA..":first team"].name,"First team")
+eq(AutosplitCharDB.sszorak.layouts[guidA..":first team"].members[guidB].name,"Member-HomeRealm")
 find("Load Layout","Button"):Fire("OnClick")
 eq(NEToolsSszorakLoad:IsShown(),true)
 find("First team  (Leader)","Button"):Fire("OnClick")
@@ -488,11 +490,43 @@ self = guidA
 e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
 NEToolsSszorakLoad:Hide()
 -- A verification that clears every assignment remains empty after a reload.
-local departed = "Player-999-000005AA"
-layouts["local:all departed"] = {name="All departed", spots={[departed]=addon.SszorakModel.DefaultSpot(1)}}
+local departed, legacy, unknown = "Player-999-000005AA","Player-999-000005BB","Player-999-000005CC"
+layouts["local:all departed"] = {name="All departed",
+    spots={[departed]=addon.SszorakModel.DefaultSpot(1),[legacy]=addon.SszorakModel.DefaultSpot(2),
+        [unknown]=addon.SszorakModel.DefaultSpot(3)},
+    members={[departed]={name="Dormant-OtherRealm",class="HUNTER"}}}
+AutosplitCharDB.sszorak.members = {}
+function GetPlayerInfoByGUID(guid)
+    if guid==legacy then return "Mage","MAGE","Human","Human",2,"Legacy","HomeRealm" end
+end
+raid=false
+e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
+if not panel:IsShown() then toggle:Fire("OnClick") end
 find("Load Layout","Button"):Fire("OnClick")
 find("All departed","Button"):Fire("OnClick")
 eq(empty1:IsShown(),false)
+local function assertSavedToken(guid, slot, name, classRed)
+    for _, f in ipairs(frames) do
+        if f.kind=="Button" and f.parent==mapMarkerParent and type(f.row)=="table" and f.row.guid==guid then
+            eq(f.number.text,slot)
+            eq(f.row.name,name)
+            eq(f.dot.rgb[1],classRed)
+            return
+        end
+    end
+    error("Missing saved token: "..name)
+end
+assertSavedToken(departed,1,"Dormant-OtherRealm",.6)
+assertSavedToken(legacy,2,"Legacy-HomeRealm",.3)
+assertSavedToken(unknown,3,"Unknown player",.52)
+eq(layouts["local:all departed"].members[legacy].name,"Legacy-HomeRealm")
+e:Fire("OnEvent","PLAYER_LOGIN")
+e:Fire("OnEvent","PLAYER_ENTERING_WORLD")
+assertSavedToken(departed,1,"Dormant-OtherRealm",.6)
+assertSavedToken(legacy,2,"Legacy-HomeRealm",.3)
+raid=true
+e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
+assertSavedToken(departed,1,"Dormant-OtherRealm",.6)
 verify:Fire("OnClick")
 eq(empty1:IsShown(),true)
 eq(next(AutosplitCharDB.sszorak.layout),nil)
