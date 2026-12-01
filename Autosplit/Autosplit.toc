@@ -2,7 +2,7 @@
 ## Title: NE Tools
 ## Notes: Night Eternal Tools: split stacks into singles and distribute a chosen quantity once per raid member each night; plan and share Sszorak raid assignments.
 ## Author: Dennis
-## Version: 1.2.7
+## Version: 1.2.8
 ## OptionalDeps: Baganator
 ## SavedVariablesPerCharacter: AutosplitCharDB
 ## IconTexture: Interface\AddOns\Autosplit\Icon

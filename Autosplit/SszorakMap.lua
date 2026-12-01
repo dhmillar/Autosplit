@@ -2,7 +2,7 @@ local _, addon = ...
 local M = addon.SszorakModel
 local prefix = "NET_SSZ1"
 local frame, canvas, slider, sizeText, status, unlock, save, share
-local grip, subtitle, legend, sizeLabel, compactBar, fullCompact
+local grip, subtitle, legend, sizeLabel, compactBar, fullCompact, title, closeFull, fullBackground
 local tokens, empty, draft, incoming = {}, {}, {}, nil
 local pending, moved, incomingAuthor = {}, {}, nil
 local knownLeader, activeDrag, moving, cachedRows, cachedLeader
@@ -286,9 +286,8 @@ local function layoutWindow()
     compactBar:SetScale(1 / s)
     compactBar:SetWidth(width * s - 4)
     compactBar:SetShown(mini)
-    for _, region in ipairs({frame.TitleText, grip, subtitle, legend, sizeLabel, sizeText,
-        slider, unlock, fullCompact, status}) do region:SetShown(not mini) end
-    if frame.CloseButton then frame.CloseButton:SetShown(not mini) end
+    for _, region in ipairs({title, grip, subtitle, legend, sizeLabel, sizeText,
+        slider, unlock, fullCompact, status, closeFull, fullBackground}) do region:SetShown(not mini) end
     frame:ClearAllPoints()
     local x = math.max(s * width / 2 + 5, math.min(w - s * width / 2 - 5, w * (tonumber(db.x) or .5)))
     local y = math.max(s * windowHeight / 2 + 5, math.min(h - s * windowHeight / 2 - 5, h * (tonumber(db.y) or .5)))
@@ -309,18 +308,26 @@ local function stopMove()
 end
 local function createWindow()
     if frame then return end
-    frame = CreateFrame("Frame", "NEToolsSszorakWindow", UIParent, "BasicFrameTemplateWithInset")
+    frame = CreateFrame("Frame", "NEToolsSszorakWindow", UIParent)
     frame:Hide()
     frame:SetSize(width, height)
     frame:SetFrameStrata("HIGH")
     frame:SetClampedToScreen(true)
     frame:SetMovable(true)
     frame:EnableMouse(true)
-    frame.TitleText:SetText("Sszorak Map")
+    fullBackground = color(frame, "BACKGROUND", .038,.075,.074,.96)
+    fullBackground:SetAllPoints()
+    title = label(frame, "GameFontNormalLarge", "TOPLEFT", frame, "TOPLEFT", 17, -12, "Sszorak Map")
+    title:SetTextColor(.79,.90,.85)
+    closeFull = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+    closeFull:SetSize(24, 22)
+    closeFull:SetPoint("TOPRIGHT", -14, -8)
+    closeFull:SetText("X")
+    closeFull:SetScript("OnClick", function() frame:Hide() end)
     tinsert(UISpecialFrames, "NEToolsSszorakWindow")
     grip = CreateFrame("Frame", nil, frame)
     grip:SetPoint("TOPLEFT", 4, -1)
-    grip:SetSize(width - 140, 25)
+    grip:SetSize(width - 90, 31)
     grip:EnableMouse(true)
     grip:RegisterForDrag("LeftButton")
     grip:SetScript("OnDragStart", function()

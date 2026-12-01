@@ -34,6 +34,7 @@ function Frame:CreateTexture() return make("Texture", nil, self) end
 function Frame:CreateFontString() return make("FontString", nil, self) end
 function CreateFrame(kind, name, parent, template)
     local f = make(kind, name, parent)
+    f.template = template or false
     if template == "BasicFrameTemplateWithInset" then f.TitleText = f:CreateFontString(); f.CloseButton = make("Button", nil, f) end
     return f
 end
@@ -83,6 +84,7 @@ eq(NEToolsSszorakWindow,nil)
 addon.SetSszorakEnabled(true)
 local window = NEToolsSszorakWindow
 eq(window:IsShown(),true)
+eq(window.template,false)
 eq(math.floor(window.w * window.scale + .5),174)
 eq(window.h,558)
 eq(find("Share / Update","Button"):IsShown(),false)
