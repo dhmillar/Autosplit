@@ -505,23 +505,65 @@ local function chooseLayout(key)
     layoutPicker:Hide()
     refresh("Loaded " .. entry.name .. ".")
 end
-local function refreshPicker()
+local refreshPicker
+local deletePopup = "NETOOLS_SSZORAK_DELETE_LAYOUT"
+StaticPopupDialogs[deletePopup] = {
+    text = [[Delete "%s" from your saved layouts? This does not change the map or other players' copies.]],
+    button1 = DELETE or "Delete",
+    button2 = CANCEL or "Cancel",
+    timeout = 0,
+    hideOnEscape = true,
+    OnAccept = function(_, data)
+        local layouts = bank()
+        if layouts[data.key] ~= data.entry then return end
+        layouts[data.key] = nil
+        if layoutPicker:IsVisible() then refreshPicker() end
+        refresh("Deleted " .. data.entry.name .. " from your saved layouts.")
+    end,
+}
+local function confirmDeleteLayout(key)
+    local entry = bank()[key]
+    if not entry then return end
+    StaticPopup_Show(deletePopup, entry.name, nil, {key = key, entry = entry})
+end
+refreshPicker = function()
     local entries = bankEntries()
     pickerHint:SetShown(#entries == 0)
     local body = pickerScroll:GetScrollChild()
+    local listWidth = pickerScroll:GetWidth()
     for i, item in ipairs(entries) do
-        local b = pickerButtons[i]
-        if not b then
-            b = button(body,"",0,-(i-1)*27,198,function(self) chooseLayout(self.layoutKey) end)
-            pickerButtons[i] = b
+        local row = pickerButtons[i]
+        if not row then
+            local loadRow = button(body,"",0,0,198,function(self) chooseLayout(self.layoutKey) end)
+            loadRow:ClearAllPoints()
+            loadRow:SetPoint("TOPLEFT",0,-(i-1)*27)
+            local deleteRow = button(body,"X",0,0,25,function(self) confirmDeleteLayout(self.layoutKey) end)
+            deleteRow:ClearAllPoints()
+            deleteRow:SetPoint("LEFT",loadRow,"RIGHT",4,0)
+            deleteRow:SetScript("OnEnter",function(self)
+                GameTooltip:SetOwner(self,"ANCHOR_RIGHT")
+                GameTooltip:SetText("Delete saved layout")
+                GameTooltip:Show()
+            end)
+            deleteRow:SetScript("OnLeave",function() GameTooltip:Hide() end)
+            row = {load = loadRow, delete = deleteRow}
+            pickerButtons[i] = row
         end
-        b.layoutKey = item.key
-        b:SetText(item.entry.name .. (item.entry.author and ("  (" .. item.entry.author:gsub("%-.*$","") .. ")") or ""))
-        b:SetWidth(pickerScroll:GetWidth())
-        b:Show()
+        row.load.layoutKey, row.delete.layoutKey = item.key, item.key
+        row.load:SetText(item.entry.name .. (item.entry.author and ("  (" .. item.entry.author:gsub("%-.*$","") .. ")") or ""))
+        row.load:SetWidth(math.max(1,listWidth-29))
+        row.load:Show()
+        row.delete:Show()
     end
-    for i=#entries+1,#pickerButtons do pickerButtons[i]:Hide() end
-    body:SetSize(pickerScroll:GetWidth(),math.max(1,#entries*27))
+    for i=#entries+1,#pickerButtons do
+        pickerButtons[i].load:Hide()
+        pickerButtons[i].delete:Hide()
+    end
+    local contentHeight = math.max(1,#entries*27)
+    local scroll = math.min(pickerScroll:GetVerticalScroll(),math.max(0,contentHeight-pickerScroll:GetHeight()))
+    body:SetSize(listWidth,contentHeight)
+    pickerScroll:UpdateScrollChildRect()
+    pickerScroll:SetVerticalScroll(scroll)
 end
 layoutWindow = function()
     local db = config()
@@ -596,6 +638,7 @@ local function createWindow()
     frame:SetScript("OnHide", function()
         resizing, editMode = false,false
         if saveDialog then saveDialog:Hide() end
+        if layoutPicker then layoutPicker:Hide() end
         if activeDrag then stopDrag(activeDrag, false) end
         stopMove()
     end)
@@ -815,6 +858,7 @@ local function createWindow()
     button(card,"Cancel",178,-148,89,function() saveDialog:Hide() end)
     saveDialog:Hide()
     layoutPicker = dialog("NEToolsSszorakLoad","Saved Layouts",247)
+    layoutPicker:SetScript("OnHide",function() StaticPopup_Hide(deletePopup) end)
     pickerHint = label(layoutPicker,"GameFontHighlightSmall","TOPLEFT",layoutPicker,"TOPLEFT",12,-44,"No saved layouts yet.")
     pickerScroll = CreateFrame("ScrollFrame",nil,layoutPicker)
     pickerScroll:SetPoint("TOPLEFT",10,-39)
@@ -823,6 +867,9 @@ local function createWindow()
     local pickerBody = CreateFrame("Frame",nil,pickerScroll)
     pickerBody:SetSize(198,1)
     pickerScroll:SetScrollChild(pickerBody)
+    pickerScroll:SetScript("OnSizeChanged",function()
+        if layoutPicker:IsVisible() then refreshPicker() end
+    end)
     pickerScroll:SetScript("OnMouseWheel",function(self,delta)
         local max = math.max(0,pickerBody:GetHeight()-self:GetHeight())
         self:SetVerticalScroll(math.max(0,math.min(max,self:GetVerticalScroll()-delta*54)))

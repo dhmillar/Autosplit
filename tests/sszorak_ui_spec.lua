@@ -14,13 +14,15 @@ function Frame:SetShown(v) if v then self:Show() else self:Hide() end end
 function Frame:Show() self.shown = true end
 function Frame:Hide() self.shown = false; self:Fire("OnHide") end
 function Frame:IsShown() return self.shown end
+function Frame:IsVisible() local parent = rawget(self,"parent"); return self.shown and (not parent or parent:IsVisible()) end
+function Frame:SetWidth(v) self.w = v end
 function Frame:SetPoint(...) self.point = {...} end
 function Frame:SetSize(w,h) self.w, self.h = w,h end
 function Frame:SetHeight(v) self.h = v end
 function Frame:GetFrameLevel() return 10 end
 function Frame:GetSize() return self.w, self.h end
-function Frame:GetWidth() return self.w or 200 end
-function Frame:GetHeight() return self.h end
+function Frame:GetWidth() return rawget(self,'w') or 200 end
+function Frame:GetHeight() return rawget(self,'h') or 200 end
 function Frame:GetLeft() return 100 end
 function Frame:GetTop() return 800 end
 function Frame:SetScale(s) self.scale = s end
@@ -30,7 +32,7 @@ function Frame:SetFont(_,size) self.fontSize = size end
 function Frame:SetVerticalScroll(v) self.scroll = v end
 function Frame:SetScrollChild(c) self.child=c end
 function Frame:GetScrollChild() return self.child end
-function Frame:GetVerticalScroll() return self.scroll or 0 end
+function Frame:GetVerticalScroll() return rawget(self,'scroll') or 0 end
 function Frame:GetEffectiveScale() return self.scale end
 function Frame:GetCenter() return 500, 400 end
 function Frame:SetVertexColor(r,g,b) self.rgb = {r,g,b} end
@@ -51,6 +53,10 @@ end
 UIParent = make("Root")
 UIParent:SetSize(1600,900)
 GameTooltip = make("Tooltip")
+local popup
+StaticPopupDialogs = {}
+function StaticPopup_Show(id,name,_,data) popup = {id=id,name=name,data=data} end
+function StaticPopup_Hide(id) if popup and popup.id == id then popup = nil end end
 UISpecialFrames = {}
 tinsert = table.insert
 DEFAULT_CHAT_FRAME = {AddMessage = function(_, text) chat[#chat+1] = text end}
@@ -399,6 +405,56 @@ e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
 assert(panel.h < 400,"Roster footer follows the last row")
 
 NEToolsSszorakSave:Hide()
+local layouts = AutosplitCharDB.sszorak.layouts
+local function deleteFor(key)
+    for _, f in ipairs(frames) do
+        if f.kind == "Button" and f.text == "X" and f.layoutKey == key and f:IsVisible() then
+            eq(f.point[1],"LEFT")
+            eq(f.point[2].layoutKey,key)
+            eq(f.point[3],"RIGHT")
+            return f
+        end
+    end
+end
+local localKey, sharedKey = "local:first team", guidA..":first team"
+find("Load Layout","Button"):Fire("OnClick")
+local delete = assert(deleteFor(localKey))
+delete:Fire("OnClick")
+eq(popup.name,"First team")
+assert(layouts[localKey], "X must ask before deleting")
+local canceled = popup
+StaticPopup_Hide(canceled.id)
+assert(layouts[localKey], "Cancel preserves the saved layout")
+-- If the saved entry is refreshed while the dialog is open, do not delete its replacement.
+delete:Fire("OnClick")
+local stale = popup
+local original = layouts[localKey]
+layouts[localKey] = {name=original.name, spots=original.spots}
+StaticPopupDialogs[stale.id].OnAccept(nil,stale.data)
+assert(layouts[localKey], "Stale confirmation must not remove a newer copy")
+local liveLayout, packetCount = AutosplitCharDB.sszorak.layout, #sent
+delete:Fire("OnClick")
+local confirmed = popup
+StaticPopupDialogs[confirmed.id].OnAccept(nil,confirmed.data)
+eq(layouts[localKey],nil)
+assert(layouts[sharedKey], "Same-named shared layout is a separate row")
+assert(layouts["local:partial roster"], "Other entries are untouched")
+eq(AutosplitCharDB.sszorak.layout,liveLayout)
+eq(#sent,packetCount)
+eq(deleteFor(localKey),nil)
+-- A regular raid member has the same local delete control for their copy.
+self = guidB
+e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
+if not panel:IsShown() then toggle:Fire("OnClick") end
+find("Load Layout","Button"):Fire("OnClick")
+assert(deleteFor(sharedKey)):Fire("OnClick")
+confirmed = popup
+StaticPopupDialogs[confirmed.id].OnAccept(nil,confirmed.data)
+eq(layouts[sharedKey],nil)
+eq(#sent,packetCount)
+self = guidA
+e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
+NEToolsSszorakLoad:Hide()
 assert(not AutosplitCharDB.sszorak.dismissed)
 window:Hide()
 e:Fire("OnEvent","PLAYER_ENTERING_WORLD")
