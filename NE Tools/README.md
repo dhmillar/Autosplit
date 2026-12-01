@@ -1,4 +1,4 @@
-# NE Tools (Night Eternal Tools) 1.2.19
+# NE Tools (Night Eternal Tools) 1.2.20
 
 Hold **Ctrl** and **left-click or right-click** a stack in your bags. NE Tools opens a quantity window filled with the number of items currently in that stack. Change the number if desired, then click **Split** (or press Enter).
 
@@ -16,7 +16,7 @@ For a full split, the final item stays in the original slot. The default quantit
 
 Target: **WoW Retail 12.1.5**, interface **120105**. Supports Blizzard's combined and individual bags and Baganator's live inventory buttons. Classic and other inventory replacements are not qualified.
 
-Extract `dist/NE-Tools-1.2.19.zip` into your WoW Retail `Interface/AddOns` folder. The result must be:
+Extract `dist/NE-Tools-1.2.20.zip` into your WoW Retail `Interface/AddOns` folder. The result must be:
 
 ```text
 World of Warcraft/_retail_/Interface/AddOns/Autosplit/Autosplit.toc

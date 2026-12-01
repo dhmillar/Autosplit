@@ -9,7 +9,7 @@ from pathlib import Path
 import sys
 from PIL import Image, ImageDraw
 
-OUT = Path(__file__).resolve().parents[1] / "Autosplit"
+OUT = Path(__file__).resolve().parents[1] / "NE Tools"
 arena = Image.open(sys.argv[1]).convert("RGB")
 ref = Image.open(sys.argv[2]).convert("RGB")
 assert arena.size == (2560,1440) and ref.size == (755,540), "Expected the registered sources"

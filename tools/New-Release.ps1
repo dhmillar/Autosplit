@@ -1,7 +1,7 @@
 param([string]$OutputDirectory)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
-$addon=Join-Path $root 'Autosplit'
+$addon=Join-Path $root 'NE Tools'
 $names=@('Autosplit.toc','Engine.lua','Autosplit.lua','RaidEngine.lua','RaidGiveaway.lua','RaidWindow.lua','SszorakModel.lua','SszorakMap.lua','SszorakArena.tga','SszorakBoss.tga','SszorakFlame.tga','SszorakRim.tga','SszorakToken.tga','Icon.tga','README.md')
 $actual=@(Get-ChildItem -LiteralPath $addon -Force)
 if(Compare-Object ($actual.Name|Sort-Object) ($names|Sort-Object)){throw 'Unexpected addon files'}
@@ -16,7 +16,14 @@ $null=New-Item -ItemType Directory -Path $OutputDirectory -Force
 $zip=Join-Path $OutputDirectory "NE-Tools-$version.zip"
 if(Test-Path -LiteralPath $zip){throw 'Destination already exists'}
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-[IO.Compression.ZipFile]::CreateFromDirectory($addon,$zip,[IO.Compression.CompressionLevel]::Optimal,$true)
+# The source uses the NE Tools brand, while WoW loads the existing addon ID.
+# Preserve the package's root folder so upgrades retain SavedVariables.
+$build=[IO.Compression.ZipFile]::Open($zip,[IO.Compression.ZipArchiveMode]::Create)
+try{
+  foreach($name in $names){
+    $null=[IO.Compression.ZipFileExtensions]::CreateEntryFromFile($build,(Join-Path $addon $name),"Autosplit/$name",[IO.Compression.CompressionLevel]::Optimal)
+  }
+}finally{$build.Dispose()}
 $archive=[IO.Compression.ZipFile]::OpenRead($zip)
 try{
   $entries=@($archive.Entries|Where-Object Name)
