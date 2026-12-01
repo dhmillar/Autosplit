@@ -6,7 +6,7 @@ local header, panel, panelToggle, editButton, rosterScroll, rosterContent, ghost
 local rosterAllowed, panelTitle, sync, load, saveDialog, layoutEdit, saveHint
 local layoutPicker, pickerScroll, pickerHint, pickerButtons = nil,nil,nil,{}
 local draftInitialized, activeName, viewerLayout, editMode, preserveDraft
-local dimCheck, rosterCount, previousRowHeight = nil, 0, nil
+local rosterCount, previousRowHeight = 0, nil
 local rosterRows, panelWidth, scrollOffset, resizing = {}, 236, 0, false
 local tokens, empty, draft, incoming = {}, {}, {}, nil
 local pending, moved, incomingAuthor = {}, {}, nil
@@ -24,7 +24,9 @@ local function config()
     return AutosplitCharDB.sszorak
 end
 local function otherOpacity()
-    return config().dimOthers ~= false and .70 or 1
+    local db = config()
+    local percent = tonumber(db.dimPercent) or (db.dimOthers == false and 0 or 30)
+    return (100 - math.max(0,math.min(100,percent))) / 100
 end
 local function notify(text)
     if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage("|cff65d6abNE Tools:|r " .. text) end
@@ -351,7 +353,6 @@ refresh = function(message)
         rosterCount, previousRowHeight = #entries, rowHeight
         if not resizing then layoutWindow() end
     end
-    dimCheck:SetChecked(config().dimOthers ~= false)
     renderRoster(entries, editing)
     editButton:SetText(editMode and "Done Editing" or "Edit")
     editButton:SetEnabled(not not (edit and complete and not overCapacity and not InCombatLockdown()))
@@ -558,17 +559,17 @@ layoutWindow = function()
     frame:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x / s, y / s)
     local mapTop = y + s * (miniHeight / 2 - 16)
     local rowsHigh = math.min(10,rosterCount) * (nameSize() + 9)
-    local desiredH = rosterAllowed and (279 + rowsHigh) or 214
+    local desiredH = rosterAllowed and (287 + rowsHigh) or 222
     local panelTop = math.min(h - 5, math.max(math.min(desiredH + 5,398), mapTop))
     local panelH = math.min(desiredH, panelTop - 5)
     if layoutPicker then layoutPicker:SetHeight(math.min(247,panelH-12)) end
     panel:SetSize(panelWidth, panelH)
-    rosterScroll:SetSize(sw, math.max(1, panelH - 279))
+    rosterScroll:SetSize(sw, math.max(1, panelH - 287))
     panel:ClearAllPoints()
     panel:SetPoint("TOPLEFT", canvas, "TOPRIGHT", 0, panelTop - mapTop)
     local actual = math.floor(s * 100 + .5)
     load:ClearAllPoints()
-    load:SetPoint("TOPLEFT",10,rosterAllowed and -211 or -180)
+    load:SetPoint("TOPLEFT",10,rosterAllowed and -219 or -188)
     sizeText:SetText(actual < requested and ("%d%% (fit)"):format(actual) or ("%d%%"):format(requested))
 end
 local function stopMove()
@@ -594,6 +595,7 @@ local function createWindow()
     frame:EnableMouse(true)
     frame:SetScript("OnHide", function()
         resizing, editMode = false,false
+        if saveDialog then saveDialog:Hide() end
         if activeDrag then stopDrag(activeDrag, false) end
         stopMove()
     end)
@@ -721,7 +723,7 @@ local function createWindow()
         control:SetValue(math.max(low, math.min(high, tonumber(config()[key]) or value)))
         control:SetScript("OnValueChanged", function(_, n)
             config()[key] = n
-            valueText:SetText(tostring(n) .. (key == "size" and "%" or " pt"))
+            valueText:SetText(tostring(n) .. (key == "nameSize" and " pt" or "%"))
             callback()
         end)
         return control, valueText
@@ -747,23 +749,18 @@ local function createWindow()
     local nameSlider
     nameSlider, nameValue = makeSlider("Name size", "nameSize", -116, 11, 22, 1, 13, function() refresh() end)
     nameValue:SetText(tostring(nameSize()) .. " pt")
-    dimCheck = CreateFrame("CheckButton","NEToolsSszorakDimOthers",panel,"UICheckButtonTemplate")
-    dimCheck:SetPoint("TOPLEFT",7,-144)
-    dimCheck:SetSize(26,26)
-    local dimLabel = label(panel,"GameFontHighlightSmall","LEFT",dimCheck,"RIGHT",4,0,"Dim other players (30%)")
-    dimLabel:SetTextColor(.86,.94,.90)
-    dimCheck:SetScript("OnClick",function(self)
-        config().dimOthers = self:GetChecked() and true or false
-        refresh()
-    end)
+    local dimSlider, dimValue = makeSlider("Other player transparency","dimPercent",-146,0,100,1,
+        config().dimOthers == false and 0 or 30,function() refresh() end)
+    dimSlider.settingKey = "dimPercent"
+    dimValue:SetText(("%d%%"):format(math.floor((1-otherOpacity())*100 + .5)))
     save = button(panel, "Save Layout", 10, 0, 104, saveLayout)
     save:ClearAllPoints()
-    save:SetPoint("TOPLEFT", 10, -180)
+    save:SetPoint("TOPLEFT", 10, -188)
     share = button(panel, "Share / Update", 0, 0, 104, shareLayout)
     share:ClearAllPoints()
-    share:SetPoint("TOPRIGHT", -10, -180)
-    sync = button(panel,"Sync Roster",10,-211,104,syncRoster)
-    sync:ClearAllPoints(); sync:SetPoint("TOPRIGHT",-10,-211)
+    share:SetPoint("TOPRIGHT", -10, -188)
+    sync = button(panel,"Sync Roster",10,-219,104,syncRoster)
+    sync:ClearAllPoints(); sync:SetPoint("TOPRIGHT",-10,-219)
     load = button(panel,"Load Layout",0,0,104,function()
         saveDialog:Hide()
         layoutPicker:Show()
@@ -784,15 +781,39 @@ local function createWindow()
         d:Hide()
         return d
     end
-    saveDialog = dialog("NEToolsSszorakSave","Save Layout",142)
-    layoutEdit = CreateFrame("EditBox","NEToolsSszorakLayoutName",saveDialog,"InputBoxTemplate")
-    layoutEdit:SetPoint("TOPLEFT",14,-39); layoutEdit:SetPoint("TOPRIGHT",-14,-39)
-    layoutEdit:SetHeight(25); layoutEdit:SetAutoFocus(false); layoutEdit:SetMaxLetters(48)
+    saveDialog = CreateFrame("Frame","NEToolsSszorakSave",UIParent)
+    saveDialog:SetAllPoints(UIParent)
+    saveDialog:SetFrameStrata("FULLSCREEN_DIALOG")
+    saveDialog:EnableMouse(true)
+    local veil = color(saveDialog,"BACKGROUND",.015,.025,.021,.66)
+    veil:SetAllPoints()
+    local card = CreateFrame("Frame",nil,saveDialog,"BackdropTemplate")
+    card:SetSize(366,191)
+    card:SetPoint("CENTER")
+    local white = "Interface\\Buttons\\WHITE8X8"
+    card:SetBackdrop({bgFile=white,edgeFile=white,edgeSize=1})
+    card:SetBackdropColor(.058,.099,.087,1)
+    card:SetBackdropBorderColor(.40,.56,.46,1)
+    local saveTitle = label(card,"GameFontNormalLarge","TOPLEFT",card,"TOPLEFT",18,-16,"Save Layout")
+    saveTitle:SetTextColor(.95,.90,.75)
+    local nameLabel = label(card,"GameFontHighlight","TOPLEFT",card,"TOPLEFT",19,-50,"Layout name")
+    nameLabel:SetTextColor(.86,.94,.90)
+    layoutEdit = CreateFrame("EditBox","NEToolsSszorakLayoutName",card,"BackdropTemplate")
+    layoutEdit:SetPoint("TOPLEFT",18,-69); layoutEdit:SetPoint("TOPRIGHT",-18,-69)
+    layoutEdit:SetHeight(33); layoutEdit:SetAutoFocus(false); layoutEdit:SetMaxLetters(48)
+    layoutEdit:SetFontObject(GameFontHighlight)
+    layoutEdit:SetTextInsets(9,9,0,0)
+    layoutEdit:SetBackdrop({bgFile=white,edgeFile=white,edgeSize=1})
+    layoutEdit:SetBackdropColor(.022,.048,.042,1)
+    layoutEdit:SetBackdropBorderColor(.49,.70,.59,1)
     layoutEdit:SetScript("OnEnterPressed",commitSave)
     layoutEdit:SetScript("OnEscapePressed",function() saveDialog:Hide() end)
-    saveHint = label(saveDialog,"GameFontHighlightSmall","TOPLEFT",saveDialog,"TOPLEFT",12,-76,"")
+    saveHint = label(card,"GameFontHighlightSmall","TOPLEFT",card,"TOPLEFT",18,-112,"")
+    saveHint:SetWidth(329); saveHint:SetJustifyH("LEFT")
     saveDialog:SetScript("OnHide",function() layoutEdit:ClearFocus() end)
-    button(saveDialog,"Save Named Layout",12,-101,148,commitSave)
+    button(card,"Save Named Layout",18,-148,150,commitSave)
+    button(card,"Cancel",178,-148,89,function() saveDialog:Hide() end)
+    saveDialog:Hide()
     layoutPicker = dialog("NEToolsSszorakLoad","Saved Layouts",247)
     pickerHint = label(layoutPicker,"GameFontHighlightSmall","TOPLEFT",layoutPicker,"TOPLEFT",12,-44,"No saved layouts yet.")
     pickerScroll = CreateFrame("ScrollFrame",nil,layoutPicker)
@@ -811,7 +832,7 @@ local function createWindow()
     status:SetJustifyV("BOTTOM")
     status:SetHeight(24)
     rosterScroll = CreateFrame("ScrollFrame", nil, panel)
-    rosterScroll:SetPoint("TOPLEFT", 12, -246)
+    rosterScroll:SetPoint("TOPLEFT", 12, -254)
     rosterScroll:EnableMouseWheel(true)
     rosterContent = CreateFrame("Frame", nil, rosterScroll)
     rosterContent:SetSize(panelWidth - 24, 1)

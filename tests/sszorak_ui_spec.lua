@@ -171,6 +171,8 @@ end
 local function saveNamed(name)
     save:Fire("OnClick")
     eq(NEToolsSszorakSave:IsShown(),true)
+    eq(NEToolsSszorakSave.parent,UIParent)
+    eq(NEToolsSszorakLayoutName.point[3],-69)
     NEToolsSszorakLayoutName:SetText(name)
     NEToolsSszorakLayoutName:Fire("OnEnterPressed")
     eq(NEToolsSszorakSave:IsShown(),false)
@@ -237,11 +239,15 @@ local function mapMarker(guid)
 end
 eq(mapMarker(guidA).alpha,.70)
 eq(mapMarker(guidB).alpha,1)
-local dim = NEToolsSszorakDimOthers
-eq(dim:GetChecked(),true)
-dim:SetChecked(false); dim:Fire("OnClick")
+local dim
+for _, f in ipairs(frames) do if f.kind=="Slider" and f.settingKey=="dimPercent" then dim=f end end
+assert(dim)
+dim:Fire("OnValueChanged",0)
 eq(mapMarker(guidA).alpha,1)
-dim:SetChecked(true); dim:Fire("OnClick")
+dim:Fire("OnValueChanged",100)
+eq(mapMarker(guidA).alpha,0)
+eq(mapMarker(guidB).alpha,1)
+dim:Fire("OnValueChanged",30)
 eq(mapMarker(guidA).alpha,.70)
 slider:Fire("OnValueChanged",35)
 eq(mapMarker(guidA).name:IsShown(),true)
@@ -382,7 +388,7 @@ saveNamed("Partial roster")
 eq(#sent,beforeLocalSave)
 eq(AutosplitCharDB.sszorak.layouts["local:partial roster"].name,"Partial roster")
 eq(find("Load Layout","Button").point[1],"TOPLEFT")
-eq(find("Load Layout","Button").point[3],-211)
+eq(find("Load Layout","Button").point[3],-219)
 unavailable=nil
 for i=3,20 do rows[i] = {("Player-1234-%08X"):format(i),"Player"..i,"HomeRealm","MAGE"} end
 e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
