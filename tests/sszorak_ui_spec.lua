@@ -21,6 +21,11 @@ function Frame:GetHeight() return self.h end
 function Frame:GetLeft() return 100 end
 function Frame:GetTop() return 800 end
 function Frame:SetScale(s) self.scale = s end
+function Frame:GetScale() return self.scale end
+function Frame:SetAlpha(a) self.alpha = a end
+function Frame:SetFont(_,size) self.fontSize = size end
+function Frame:SetVerticalScroll(v) self.scroll = v end
+function Frame:GetVerticalScroll() return self.scroll or 0 end
 function Frame:GetEffectiveScale() return self.scale end
 function Frame:GetCenter() return 500, 400 end
 function Frame:SetVertexColor(r,g,b) self.rgb = {r,g,b} end
@@ -67,7 +72,8 @@ function GetRaidRosterInfo(i)
     local r=rows[i]
     return r[2].."-"..r[3], r[1]==leader and 2 or (r[1]==assistant and 1 or 0), 1, 90, nil, r[4]
 end
-function GetCursorPosition() return 568, 511 end
+local cursorX, cursorY = 568, 511
+function GetCursorPosition() return cursorX, cursorY end
 local function eq(a,b) assert(a==b,tostring(a).. " ~= "..tostring(b)) end
 local function find(text, kind)
     for _, f in ipairs(frames) do if f.kind == kind and (not text or text==f.text) then return f end end
@@ -88,7 +94,13 @@ eq(window.template,false)
 eq(math.floor(window.w * window.scale + .5),174)
 eq(window.h,558)
 eq(find("Share / Update","Button"):IsShown(),false)
-find("Expand","Button"):Fire("OnClick")
+local mode = find("Expand","Button")
+local panel = NEToolsSszorakRoster
+eq(panel:IsShown(),true)
+local toggle = find("<","Button")
+toggle:Fire("OnClick"); eq(panel:IsShown(),false)
+toggle:Fire("OnClick"); eq(panel:IsShown(),true)
+mode:Fire("OnClick")
 eq(window.scale,.9)
 local save = find("Save Layout","Button")
 local share = find("Share / Update","Button")
@@ -111,17 +123,44 @@ eq(empty20:IsShown(),true)
 for i=21,3,-1 do rows[i]=nil end
 e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
 eq(empty20:IsShown(),true)
-local marker
-for _, f in ipairs(frames) do if f.scripts.OnDragStart and f.kind=="Button" then marker=f;break end end
-assert(marker)
-marker:Fire("OnDragStart"); marker:Fire("OnDragStop")
+local function rosterButton(guid)
+    for _,f in ipairs(frames) do
+        if f.kind == "Button" and f.scripts.OnDragStart and type(f.row)=="table" and f.row.guid==guid
+            and f.parent.parent.kind == "ScrollFrame" then return f end
+    end
+    error("missing roster button")
+end
+local function dropAt(guid, slot)
+    local target = addon.SszorakModel.DefaultSpot(slot)
+    cursorX = 100 + 668 * target.x / 1000
+    cursorY = 800 - 478 * target.y / 1000
+    local b = rosterButton(guid)
+    b:Fire("OnDragStart"); b:Fire("OnDragStop")
+end
+dropAt(guidA,2)
 save:Fire("OnClick")
 local point = AutosplitCharDB.sszorak.layout[guidA]
-eq(point.x,701); eq(point.y,605)
+eq(point.slot,2); eq(point.x,528); eq(point.y,831)
+eq(AutosplitCharDB.sszorak.layout[guidB].slot,1)
+cursorX,cursorY=5,5
+local outside=rosterButton(guidA)
+outside:Fire("OnDragStart"); outside:Fire("OnDragStop")
+save:Fire("OnClick")
+eq(AutosplitCharDB.sszorak.layout[guidA].slot,2)
+dropAt(guidA,1)
 local slider = find(nil,"Slider")
+slider:Fire("OnMouseDown")
 slider:Fire("OnValueChanged",105)
 eq(AutosplitCharDB.sszorak.size,105)
+eq(window.scale,.9)
+slider:Fire("OnMouseUp")
 eq(window.scale,1.05)
+local nameSlider
+for _, f in ipairs(frames) do if f.kind=="Slider" and f~=slider then nameSlider=f;break end end
+assert(nameSlider)
+nameSlider:Fire("OnValueChanged",19)
+eq(AutosplitCharDB.sszorak.nameSize,19)
+eq(rosterButton(guidA).name.fontSize,19)
 find("Unlock","Button"):Fire("OnClick")
 eq(AutosplitCharDB.sszorak.unlocked,true)
 local grip
@@ -145,27 +184,37 @@ addon.OpenSszorakMap()
 eq(window:IsShown(),true)
 eq(share:IsShown(),false)
 assert(find("2/20 assigned  |  Your spot: 2","FontString"))
+eq(rosterButton(guidA).alpha,.30)
+eq(rosterButton(guidB).alpha,1)
+local function mapMarker(guid)
+    for _,f in ipairs(frames) do
+        if f.kind=="Button" and type(f.row)=="table" and f.row.guid==guid and f~=rosterButton(guid) then return f end
+    end
+    error("missing map marker")
+end
+eq(mapMarker(guidA).alpha,.30)
+eq(mapMarker(guidB).alpha,1)
+eq(mapMarker(guidA).dot.rgb[1],.6)
+eq(mapMarker(guidB).dot.rgb[1],.3)
 e:Fire("OnEvent","CHAT_MSG_ADDON",secret,p[2],p[3],secret)
 assistant=guidB
 e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
 addon.SetSszorakEnabled(true)
 eq(share.enabled,true)
-local assistantCursorMarker
-for _,f in ipairs(frames) do
-    if f.kind=="Button" and f.scripts.OnDragStart and type(f.row)=="table" and f.row.guid==guidB then assistantCursorMarker=f end
-end
-assert(assistantCursorMarker)
-assistantCursorMarker:Fire("OnDragStart"); assistantCursorMarker:Fire("OnDragStop")
+eq(rosterButton(guidA).alpha,1)
+eq(rosterButton(guidB).alpha,1)
+dropAt(guidB,5)
 save:Fire("OnClick")
-eq(AutosplitCharDB.sszorak.layout[guidB].x,701)
+eq(AutosplitCharDB.sszorak.layout[guidB].slot,5)
 local layout = addon.SszorakModel.Copy(AutosplitCharDB.sszorak.layout)
-layout[guidA].x=433;layout[guidB].x=222
+layout[guidA]=addon.SszorakModel.DefaultSpot(6)
+layout[guidB]=addon.SszorakModel.DefaultSpot(7)
 for _,packet in ipairs(assert(addon.SszorakModel.Encode(layout,123))) do
     e:Fire("OnEvent","CHAT_MSG_ADDON","NET_SSZ1",packet,"RAID","Leader-OtherRealm")
 end
 save:Fire("OnClick")
-eq(AutosplitCharDB.sszorak.layout[guidA].x,433)
-eq(AutosplitCharDB.sszorak.layout[guidB].x,701)
+eq(AutosplitCharDB.sszorak.layout[guidA].slot,6)
+eq(AutosplitCharDB.sszorak.layout[guidB].slot,5)
 local start=#sent
 share:Fire("OnClick")
 while #timers>0 do table.remove(timers,1)() end
@@ -179,6 +228,8 @@ assert(find("Layout updated by Member. Your unsent moves are kept.","FontString"
 find("Compact","Button"):Fire("OnClick")
 eq(math.floor(window.w * window.scale + .5),174)
 eq(share:IsShown(),false)
+eq(rosterButton(guidA).alpha,1)
+eq(rosterButton(guidB).alpha,.30)
 find("Expand","Button"):Fire("OnClick")
 eq(window.scale,1.05)
 eq(share:IsShown(),true)

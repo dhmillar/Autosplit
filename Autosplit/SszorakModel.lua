@@ -129,3 +129,30 @@ function M.Receive(state, message, now)
     end
     return state
 end
+-- All circle geometry belongs to the encounter, not the player.
+function M.FixedForRoster(roster, previous)
+    local result = M.Reconcile(roster, previous)
+    for key, spot in pairs(result) do result[key] = M.DefaultSpot(spot.slot) end
+    return result
+end
+
+function M.Assign(layout, guid, target)
+    local source, goal = layout[guid], M.DefaultSpot(target)
+    if not source or not goal or source.slot == target then return end
+    local other
+    for key, spot in pairs(layout) do
+        if spot.slot == target then other = key; break end
+    end
+    layout[guid] = goal
+    if other then layout[other] = M.DefaultSpot(source.slot) end
+    return true, other
+end
+
+function M.PreserveAssignments(layout, previous, touched)
+    local ordered = {}
+    for guid in pairs(touched) do
+        if layout[guid] and previous[guid] then ordered[#ordered + 1] = guid end
+    end
+    table.sort(ordered, function(a,b) return previous[a].slot < previous[b].slot end)
+    for _, guid in ipairs(ordered) do M.Assign(layout, guid, previous[guid].slot) end
+end
