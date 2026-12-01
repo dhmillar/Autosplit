@@ -592,7 +592,6 @@ local function createWindow()
     frame:SetClampedToScreen(true)
     frame:SetMovable(true)
     frame:EnableMouse(true)
-    tinsert(UISpecialFrames, "NEToolsSszorakWindow")
     frame:SetScript("OnHide", function()
         resizing, editMode = false,false
         if activeDrag then stopDrag(activeDrag, false) end
@@ -641,7 +640,10 @@ local function createWindow()
     local close = CreateFrame("Button", "NEToolsSszorakClose", header, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", header, "TOPRIGHT", -2, -2)
     close:SetSize(23, 23)
-    close:SetScript("OnClick", function() frame:Hide() end)
+    close:SetScript("OnClick", function()
+        config().dismissed = true
+        frame:Hide()
+    end)
     panelToggle = CreateFrame("Button", "NEToolsSszorakRosterToggle", header)
     panelToggle:SetPoint("RIGHT", close, "LEFT", -2, 0)
     panelToggle:SetSize(22,22)
@@ -836,6 +838,7 @@ function addon.OpenSszorakMap()
     local _, leader = roster()
     validateSession(leader)
     if not config().enabled and not incoming and not next(bank()) then return end
+    config().dismissed = nil
     createWindow()
     frame:Show()
     frame:Raise()
@@ -852,6 +855,12 @@ function addon.SetSszorakEnabled(enabled)
 end
 function addon.SszorakStatus()
     return config().enabled == true, (incoming ~= nil and IsInRaid()) or next(bank()) ~= nil
+end
+local function ensureEnabledVisible()
+    local db = config()
+    if db.enabled and not db.dismissed and not (frame and frame:IsShown()) then
+        addon.OpenSszorakMap()
+    end
 end
 local events = CreateFrame("Frame")
 for _, event in ipairs({"PLAYER_LOGIN", "GROUP_ROSTER_UPDATE", "PLAYER_ENTERING_WORLD",
@@ -870,6 +879,7 @@ events:SetScript("OnEvent", function(_, event, p, message, channel, sender)
             local duplicate = Enum and Enum.RegisterAddonMessagePrefixResult and Enum.RegisterAddonMessagePrefixResult.DuplicatePrefix
             channelReady = ok and (result == true or result == nil or result == success or (duplicate ~= nil and result == duplicate))
         end
+        ensureEnabledVisible()
     elseif event == "CHAT_MSG_ADDON" then
         local partyCategory = LE_PARTY_CATEGORY_INSTANCE
         local distribution = partyCategory and IsInRaid(partyCategory) and "INSTANCE_CHAT" or "RAID"
@@ -919,6 +929,7 @@ events:SetScript("OnEvent", function(_, event, p, message, channel, sender)
         if event == "GROUP_ROSTER_UPDATE" or event == "PLAYER_ENTERING_WORLD" then
             local rows, leader, complete = roster()
             validateSession(leader)
+            if event == "PLAYER_ENTERING_WORLD" then ensureEnabledVisible() end
             if complete then
                 local permitted = {}
                 for _, row in ipairs(rows) do if canAssign(row) then permitted[row.guid] = true end end
