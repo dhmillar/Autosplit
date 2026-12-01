@@ -1,17 +1,19 @@
 local _, addon = ...
 local M = {}
 addon.SszorakModel = M
+M.Capacity = 20
 
 -- Normalized to the arena, not to a screen or live unit position.
 local starts = {
-    {35,83},{53,83},{44,94},{26,94},{62,94},
-    {44,54},{31,65},{57,65},{29,45},{58,45},
-    {18,59},{69,59},{19,77},{69,77},{44,36},
-    {31,26},{56,27},{19,33},{69,34},{44,12},
-    {79,12},{79,24},{79,36},{79,48},{79,60},{79,72},{79,84},{79,94},
-    {89,12},{89,24},{89,36},{89,48},{89,60},{89,72},{89,84},{89,94},
-    {10,18},{10,41},{10,64},{10,87},
+    {35.4,83.5},{52.8,83.1},{43.8,94.3},{26.4,94.1},{62.7,94.1},
+    {44.0,53.9},{31.0,65.0},{55.9,65.0},{29.4,45.4},{58.0,45.6},
+    {17.7,58.9},{69.4,58.7},{19.1,78.7},{68.9,77.6},{43.8,36.3},
+    {31.0,26.5},{56.2,26.9},{19.2,32.8},{69.1,33.3},{43.8,10.9},
 }
+function M.DefaultSpot(slot)
+    local p = starts[slot]
+    if p then return {slot = slot, x = math.floor(p[1] * 10 + .5), y = math.floor(p[2] * 10 + .5)} end
+end
 local function integer(v, low, high)
     return type(v) == "number" and v == math.floor(v) and v >= low and v <= high
 end
@@ -20,7 +22,7 @@ function M.ValidGUID(v)
 end
 function M.ValidSpot(v)
     return type(v) == "table" and integer(v.x, 50, 950) and integer(v.y, 55, 945)
-        and integer(v.slot, 1, 40)
+        and integer(v.slot, 1, M.Capacity)
 end
 function M.Copy(layout)
     local copy = {}
@@ -32,6 +34,7 @@ function M.Copy(layout)
     return copy
 end
 function M.Reconcile(roster, previous)
+    if #roster > M.Capacity then return {} end
     previous = M.Copy(previous)
     local result, taken = {}, {}
     for _, row in ipairs(roster) do
@@ -46,7 +49,7 @@ function M.Reconcile(roster, previous)
             while taken[nextSlot] do nextSlot = nextSlot + 1 end
             local p = starts[nextSlot]
             if p then
-                local x, y = p[1] * 10, p[2] * 10
+                local x, y = math.floor(p[1] * 10 + .5), math.floor(p[2] * 10 + .5)
                 -- Don't spawn a newcomer exactly on a pre-existing moved token.
                 local function overlaps()
                     for _, spot in pairs(result) do
@@ -55,7 +58,7 @@ function M.Reconcile(roster, previous)
                 end
                 if overlaps() then
                     for _, alternate in ipairs(starts) do
-                        x, y = alternate[1] * 10, alternate[2] * 10
+                        x, y = math.floor(alternate[1] * 10 + .5), math.floor(alternate[2] * 10 + .5)
                         if not overlaps() then break end
                     end
                 end
@@ -76,7 +79,7 @@ function M.Encode(layout, serial)
         taken[spot.slot] = true
         rows[#rows + 1] = ("%s,%d,%d,%d"):format(key, spot.slot, spot.x, spot.y)
     end
-    if #rows == 0 or #rows > 40 then return end
+    if #rows == 0 or #rows > M.Capacity then return end
     table.sort(rows)
     local header = ("%d:"):format(serial)
     local packets = {"B:" .. header .. #rows}
@@ -100,7 +103,7 @@ function M.Receive(state, message, now)
     if not integer(serial, 1, 2147483647) then return state end
     if kind == "B" then
         local total = payload:match("^%d+$") and tonumber(payload)
-        if integer(total, 1, 40) then
+        if integer(total, 1, M.Capacity) then
             return {serial = serial, total = total, expires = now + 12, layout = {}, slots = {}, count = 0}
         end
         return state

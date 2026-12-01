@@ -308,6 +308,7 @@ end)
 SLASH_AUTOSPLIT1 = "/autosplit"
 SLASH_AUTOSPLIT2 = "/as"
 SLASH_AUTOSPLIT3 = "/netools"
+SLASH_AUTOSPLIT4 = "/ne"
 SlashCmdList.AUTOSPLIT = function(command)
     if command:lower():match("^%s*stop%s*$") then
         engine:Cancel()

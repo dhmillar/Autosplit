@@ -140,6 +140,7 @@ inventory[0][1] = item(20)
 local addon = {}
 assert(loadfile("Engine.lua"))("Autosplit", addon)
 assert(loadfile("Autosplit.lua"))("Autosplit", addon)
+assert(SLASH_AUTOSPLIT4 == "/ne", "Native shortcut must open NE Tools")
 Event("PLAYER_LOGIN")
 local function Shield(button)
     for _, frame in ipairs(frames) do

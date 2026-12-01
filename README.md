@@ -19,8 +19,10 @@ Run tools/New-Release.ps1 in PowerShell to create the installable archive in dis
 
 ## Sszorak Map
 
-Open **NE Tools → General → Sszorak Map** (off by default), or reopen it with **/netools sszorak**. This is an approximate assignment schematic, not a live player locator. The raid leader's current roster fills the numbered map spots; drag the class-colored markers to arrange them. Hover for the full character name. Use **Save Layout** to keep the layout for the same characters across normal reloads and logouts.
+Open **NE Tools → General → Sszorak Map** (off by default), or reopen it with **/netools sszorak**. This is an assignment map, not a live player locator. Press /ne to open NE Tools, or /ne sszorak for the map. The raid leader's roster fills the 20 numbered Mythic spots, with empty spots visible. Drag the class-colored markers to arrange them. Raids with more than 20 must reduce their roster before assigning or sharing spots. Hover for the full character name. Use **Save Layout** to keep the layout for the same characters across normal reloads and logouts.
 
 Use **Share / Update** before the pull to save and send the complete layout to the current raid. Updated NE Tools clients get a local notice the first time and can view the shared layout with **/netools sszorak** without turning on editing. Your own spot has a gold outline and appears in the status line. The raid leader can send another update after adjusting spots or after members join; recipients cannot edit the leader's layout. No layout is sent automatically.
 
 Use **Unlock** to drag the title bar, **Lock** to keep it in place, and **Size** to adjust the window. Size and placement are saved per character.
+
+Arena and boss artwork: World of Warcraft (Blizzard Entertainment). The arena image is aligned to the raid leader's reference. Clean arena source: [Sidestreet Sloots](https://www.sidestreetsloots.com/raid-guides/venomous-abyss/sszorak), which credits Blizzard game assets via Raidstrats.

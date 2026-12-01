@@ -2,7 +2,7 @@ local _, addon = ...
 local M = addon.SszorakModel
 local prefix = "NET_SSZ1"
 local frame, canvas, slider, sizeText, status, unlock, save, share
-local tokens, draft, incoming = {}, {}, nil
+local tokens, empty, draft, incoming = {}, {}, {}, nil
 local pending, knownLeader, activeDrag, moving, cachedRows, cachedLeader
 local serial, generation, announced, channelReady = 0, 0, false, false
 local width, height = 700, 610
@@ -110,20 +110,29 @@ local function stopDrag(token, finish)
 end
 local function createToken()
     local b = CreateFrame("Button", nil, canvas)
-    b:SetSize(54, 40)
+    b:SetSize(58, 54)
     b:SetHitRectInsets(2, 2, 1, 1)
     b:RegisterForDrag("LeftButton")
     b.dot = b:CreateTexture(nil, "ARTWORK")
     b.dot:SetTexture("Interface\\AddOns\\Autosplit\\SszorakToken")
-    b.dot:SetSize(44, 40)
+    b.dot:SetSize(53, 53)
     b.dot:SetPoint("CENTER")
     b.edge = b:CreateTexture(nil, "BACKGROUND")
     b.edge:SetTexture("Interface\\AddOns\\Autosplit\\SszorakToken")
-    b.edge:SetSize(49, 45)
+    b.edge:SetSize(58, 58)
     b.edge:SetPoint("CENTER")
-    b.number = label(b, "GameFontNormalSmall", "TOPLEFT", b, "TOPLEFT", 0, 0)
+    b.rim = b:CreateTexture(nil, "ARTWORK", nil, 2)
+    b.rim:SetTexture("Interface\\AddOns\\Autosplit\\SszorakRim")
+    b.rim:SetSize(53, 53)
+    b.rim:SetPoint("CENTER")
+    local badge = b:CreateTexture(nil, "ARTWORK", nil, 3)
+    badge:SetTexture("Interface\\AddOns\\Autosplit\\SszorakToken")
+    badge:SetVertexColor(.19, .24, .30, 1)
+    badge:SetSize(24, 24)
+    badge:SetPoint("CENTER", b, "TOPLEFT", 12, -10)
+    b.number = label(b, "GameFontHighlightSmall", "CENTER", badge, "CENTER", 0, 0)
     b.name = label(b, "GameFontHighlightSmall", "CENTER", b, "CENTER", 0, -1)
-    b.name:SetWidth(40)
+    b.name:SetWidth(44)
     b.name:SetWordWrap(false)
     b:SetScript("OnEnter", function()
         if not b.row then return end
@@ -150,17 +159,20 @@ local function refresh(message)
     local rows, leader, complete = roster()
     validateSession(leader)
     if activeDrag then stopDrag(activeDrag, false) end
+    local total = public(GetNumGroupMembers(), "number") or 0
+    local overCapacity = IsInRaid() and (total > M.Capacity or #rows > M.Capacity)
     local edit = (mayEdit() or (InCombatLockdown() and config().enabled)) and leader and leader.own
-    if edit and complete then
+    if edit and complete and not overCapacity then
         -- Temporarily absent members keep their draft spot if they rejoin and
         -- the numbered spot has not been reused.
         for guid, spot in pairs(M.Reconcile(rows, draft)) do draft[guid] = spot end
     end
-    local layout = edit and draft or incoming
-    local count, own = 0, nil
+    local layout = not overCapacity and (edit and draft or incoming)
+    local count, own, filled = 0, nil, {}
     for _, row in ipairs(rows) do
         local spot = layout and layout[row.guid]
         if spot then
+            filled[spot.slot] = true
             count = count + 1
             local b = tokens[count] or createToken()
             tokens[count], b.row = b, row
@@ -175,22 +187,24 @@ local function refresh(message)
         end
     end
     for i = count + 1, #tokens do tokens[i]:Hide(); tokens[i].row = nil end
-    local allowed = edit and complete and not InCombatLockdown()
+    for slot, marker in ipairs(empty) do marker:SetShown(not filled[slot]) end
+    local allowed = edit and complete and not overCapacity and not InCombatLockdown()
     save:SetShown(not not edit)
     share:SetShown(not not edit)
     save:SetEnabled(not not allowed)
     share:SetEnabled(not not (allowed and channelReady))
-    status:SetText(message or (not IsInRaid() and "Join a raid to assign positions."
+    status:SetText(message or (not IsInRaid() and "Join a raid to assign the 20 Mythic spots."
+        or overCapacity and "Mythic board: reduce the raid to 20 players or fewer to assign spots."
         or not complete and count > 0 and "Showing the last readable raid roster."
         or not complete and "The raid roster is not available right now."
-        or edit and ("%d players  |  Drag a marker to assign a spot."):format(count)
-        or layout and ("%d assigned  |  %s"):format(count, own and ("Your spot: " .. own) or "No spot assigned to you")
+        or edit and ("%d/20 assigned  |  Drag a marker to assign a spot."):format(count)
+        or layout and ("%d/20 assigned  |  %s"):format(count, own and ("Your spot: " .. own) or "No spot assigned to you")
         or "Waiting for your raid leader to share a layout."))
 end
 local function capture()
     local rows, leader, complete = roster()
     validateSession(leader)
-    if not mayEdit() or InCombatLockdown() or not complete or not leader or not leader.own then return end
+    if not mayEdit() or InCombatLockdown() or not complete or #rows > M.Capacity or not leader or not leader.own then return end
     return M.Reconcile(rows, draft)
 end
 local function saveLayout()
@@ -276,18 +290,33 @@ local function createWindow()
     frame:SetScript("OnHide", stopMove)
     canvas = CreateFrame("Frame", nil, frame)
     canvas:SetPoint("TOPLEFT", 16, -64)
-    canvas:SetSize(width - 32, 474)
+    canvas:SetSize(width - 32, 478)
     local art = canvas:CreateTexture(nil, "BACKGROUND")
     art:SetAllPoints()
     art:SetTexture("Interface\\AddOns\\Autosplit\\SszorakArena")
+    for slot = 1, M.Capacity do
+        local marker = CreateFrame("Frame", nil, canvas)
+        marker:SetSize(37, 35)
+        marker:EnableMouse(false)
+        place(marker, M.DefaultSpot(slot))
+        local disk = marker:CreateTexture(nil, "BACKGROUND")
+        disk:SetAllPoints()
+        disk:SetTexture("Interface\\AddOns\\Autosplit\\SszorakToken")
+        disk:SetVertexColor(.09, .20, .19, .88)
+        local n = label(marker, "GameFontHighlightSmall", "CENTER", marker, "CENTER", 0, 0, slot)
+        n:SetTextColor(.55, .74, .69)
+        empty[slot] = marker
+    end
     local boss = canvas:CreateTexture(nil, "ARTWORK")
-    boss:SetTexture("Interface\\TargetingFrame\\UI-RaidTargetingIcon_8")
-    boss:SetSize(24, 24)
-    boss:SetPoint("CENTER", canvas, "TOPLEFT", canvas:GetWidth() * .44, -canvas:GetHeight() * .73)
-    local caption = label(canvas, "GameFontNormalSmall", "TOP", boss, "BOTTOM", 0, -1, "SSZORAK")
-    caption:SetTextColor(.94, .68, .41)
+    boss:SetTexture("Interface\\AddOns\\Autosplit\\SszorakBoss")
+    boss:SetSize(71, 84)
+    boss:SetPoint("CENTER", canvas, "TOPLEFT", canvas:GetWidth() * (332/755), -canvas:GetHeight() * (397.5/540))
+    local flame = canvas:CreateTexture(nil, "ARTWORK")
+    flame:SetTexture("Interface\\AddOns\\Autosplit\\SszorakFlame")
+    flame:SetSize(27, 28)
+    flame:SetPoint("CENTER", canvas, "TOPLEFT", canvas:GetWidth() * (361.5/755), -canvas:GetHeight() * (28/540))
     local subtitle = label(frame, "GameFontHighlightSmall", "TOPLEFT", frame, "TOPLEFT", 18, -40,
-        "THE VENOMOUS ABYSS  /  ASSIGNMENT MAP")
+        "THE VENOMOUS ABYSS  /  20-PLAYER MYTHIC ASSIGNMENTS")
     subtitle:SetTextColor(.60, .82, .74)
     local legend = label(frame, "GameFontHighlightSmall", "TOPRIGHT", frame, "TOPRIGHT", -20, -40,
         "Planning view  •  Positions approximate")
@@ -367,7 +396,7 @@ events:SetScript("OnEvent", function(_, event, p, message, channel, sender)
         if not sender or not message then return end
         local _, leader, complete = roster()
         validateSession(leader)
-        if not complete or not leader or leader.own or normalized(sender) ~= normalized(leader.name) then return end
+        if not complete or (public(GetNumGroupMembers(), "number") or 0) > M.Capacity or not leader or leader.own or normalized(sender) ~= normalized(leader.name) then return end
         local received
         pending, received = M.Receive(pending, message, GetTime())
         if not received then return end

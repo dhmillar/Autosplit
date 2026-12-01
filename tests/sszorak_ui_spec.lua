@@ -83,13 +83,31 @@ eq(window:IsShown(),true)
 local save = find("Save Layout","Button")
 local share = find("Share / Update","Button")
 eq(share.enabled,true)
+local empty20 = find(20,"FontString").parent
+eq(empty20:IsShown(),true)
+local empty1 = find(1,"FontString").parent
+eq(empty1:IsShown(),false)
+for i=3,20 do rows[i] = {("Player-1234-%08X"):format(i),"Player"..i,"HomeRealm","MAGE"} end
+e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
+eq(empty20:IsShown(),false)
+eq(share.enabled,true)
+rows[21] = {"Player-1234-00000015","Extra","HomeRealm","MAGE"}
+e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
+eq(share.enabled,false)
+eq(save.enabled,false)
+share:Fire("OnClick")
+eq(#sent,0)
+eq(empty20:IsShown(),true)
+for i=21,3,-1 do rows[i]=nil end
+e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
+eq(empty20:IsShown(),true)
 local marker
 for _, f in ipairs(frames) do if f.scripts.OnDragStart and f.kind=="Button" then marker=f;break end end
 assert(marker)
 marker:Fire("OnDragStart"); marker:Fire("OnDragStop")
 save:Fire("OnClick")
 local point = AutosplitCharDB.sszorak.layout[guidA]
-eq(point.x,701); eq(point.y,610)
+eq(point.x,701); eq(point.y,605)
 local slider = find(nil,"Slider")
 slider:Fire("OnValueChanged",105)
 eq(AutosplitCharDB.sszorak.size,105)
@@ -116,7 +134,7 @@ _,shared=addon.SszorakStatus();eq(shared,true)
 addon.OpenSszorakMap()
 eq(window:IsShown(),true)
 eq(share:IsShown(),false)
-assert(find("2 assigned  |  Your spot: 2","FontString"))
+assert(find("2/20 assigned  |  Your spot: 2","FontString"))
 e:Fire("OnEvent","CHAT_MSG_ADDON",secret,p[2],p[3],secret)
 raid=false;e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
 _,shared=addon.SszorakStatus();eq(shared,false)
