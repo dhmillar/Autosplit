@@ -4,7 +4,7 @@ local window, minimapButton
 local PositionMinimap
 local ICON = "Interface\\AddOns\\Autosplit\\Icon"
 local DEFAULT_MINIMAP_ANGLE = 220
-local WINDOW_WIDTH, AUTOSPLIT_HEIGHT, GENERAL_HEIGHT = 864, 686, 337
+local WINDOW_WIDTH, WINDOW_HEIGHT = 1078, 764
 
 local function Text(parent, font, x, y, width, text)
     local label = parent:CreateFontString(nil, "OVERLAY", font)
@@ -15,15 +15,63 @@ local function Text(parent, font, x, y, width, text)
     return label
 end
 
+local function Surface(frame, r,g,b)
+    local white = "Interface\\Buttons\\WHITE8X8"
+    frame:SetBackdrop({bgFile=white,edgeFile=white,edgeSize=1,insets={left=1,right=1,top=1,bottom=1}})
+    frame:SetBackdropColor(r,g,b,.99)
+    frame:SetBackdropBorderColor(.39,.31,.20,1)
+end
+local function Font(label, points, r,g,b)
+    label:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", points, "")
+    if r then label:SetTextColor(r,g,b) end
+    return label
+end
+local function Accent(parent, layer, r,g,b,a)
+    local t = parent:CreateTexture(nil,layer)
+    t:SetColorTexture(r,g,b,a)
+    return t
+end
 local function Button(parent, text, x, y, width, callback)
-    local button = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
-    button:SetSize(width, 26)
+    local button = CreateFrame("Button", nil, parent, "BackdropTemplate")
+    Surface(button,.093,.081,.060)
+    button:SetSize(width, 27)
     button:SetPoint("TOPLEFT", x, y)
+    local caption = Font(button:CreateFontString(nil,"OVERLAY","GameFontHighlight"),13,.88,.79,.62)
+    caption:SetAllPoints()
+    caption:SetJustifyH("CENTER")
+    button:SetFontString(caption)
     button:SetText(text)
     button:SetScript("OnClick", callback)
+    button:SetScript("OnEnter",function(self) self:SetBackdropBorderColor(.85,.66,.35,1) end)
+    button:SetScript("OnLeave",function(self) self:SetBackdropBorderColor(.39,.31,.20,1) end)
+    button:SetScript("OnDisable",function() caption:SetTextColor(.54,.49,.42) end)
+    button:SetScript("OnEnable",function() caption:SetTextColor(.88,.79,.62) end)
     return button
 end
-
+local function Page(root)
+    local page = CreateFrame("Frame",nil,root,"BackdropTemplate")
+    page:SetPoint("TOPLEFT",198,-86)
+    page:SetPoint("BOTTOMRIGHT",-16,16)
+    Surface(page,.072,.064,.051)
+    return page
+end
+local function RailButton(rail, name, y, click)
+    local tab = Button(rail,name,12,y,146,click)
+    tab:SetHeight(38)
+    local stripe = Accent(tab,"ARTWORK",.92,.70,.35,1)
+    stripe:SetPoint("TOPLEFT",1,-1); stripe:SetPoint("BOTTOMLEFT",1,1); stripe:SetWidth(3)
+    tab:SetScript("OnLeave", function(self)
+        if self.selected then self:SetBackdropBorderColor(.76,.58,.31,1)
+        else self:SetBackdropBorderColor(.39,.31,.20,1) end
+    end)
+    function tab:SetSelected(selected)
+        self.selected = selected
+        stripe:SetShown(selected)
+        self:SetBackdropColor(selected and .24 or .093,selected and .17 or .081,selected and .086 or .060,1)
+        self:GetScript("OnLeave")(self)
+    end
+    return tab
+end
 local function ItemTooltip(button, entry)
     GameTooltip:SetOwner(button, "ANCHOR_RIGHT")
     if entry and entry.info then
@@ -210,36 +258,39 @@ local function RefreshGeneral()
     local visible = not giveaway.db.minimapHidden
     window.minimapVisibility:SetText(visible and "Hide minimap button" or "Show minimap button")
     if minimapButton then minimapButton:SetShown(visible) end
-    if Autosplit.SszorakStatus then
-        local enabled, shared = Autosplit.SszorakStatus()
-        window.sszorakEnabled:SetChecked(enabled)
-        window.sszorakOpen:SetEnabled(enabled or shared)
-    end
 end
-
+local function RefreshRaidTools()
+    if not window.sszorakEnabled or not Autosplit.SszorakStatus then return end
+    local enabled, shared = Autosplit.SszorakStatus()
+    window.sszorakEnabled:SetChecked(enabled)
+    window.sszorakOpen:SetEnabled(enabled or shared)
+end
 function Autosplit.RefreshSszorakSettings()
-    if window and window:IsShown() and window.section == "general" then RefreshGeneral() end
+    if window and window:IsShown() and window.section == "raid" then RefreshRaidTools() end
 end
-
+local function RefreshSection()
+    if window.section == "general" then RefreshGeneral()
+    elseif window.section == "raid" then RefreshRaidTools()
+    else Autosplit.RefreshWindow() end
+end
 local function SelectSection(section)
     if window.section == section then return end
     if window.section == "autosplit" then window.quantity:ClearFocus() end
     window.section = section
-    local general = section == "general"
-    window:SetSize(WINDOW_WIDTH, general and GENERAL_HEIGHT or AUTOSPLIT_HEIGHT)
-    window.generalPanel:SetShown(general)
-    window.autosplitPanel:SetShown(not general)
-    window.generalTab:SetEnabled(not general)
-    window.autosplitTab:SetEnabled(general)
-    if general then RefreshGeneral() else Autosplit.RefreshWindow() end
+    for _, id in ipairs({"general","autosplit","raid"}) do
+        window.pages[id]:SetShown(id == section)
+        window.tabs[id]:SetSelected(id == section)
+    end
+    RefreshSection()
 end
-
 local function CreateWindow()
     if window then return end
     giveaway:Initialize()
-    window = CreateFrame("Frame", "AutosplitMainWindow", UIParent, "BasicFrameTemplateWithInset")
+    window = CreateFrame("Frame", "AutosplitMainWindow", UIParent, "BackdropTemplate")
     window:Hide()
-    window:SetSize(WINDOW_WIDTH, AUTOSPLIT_HEIGHT)
+    window:SetSize(WINDOW_WIDTH, WINDOW_HEIGHT)
+    Surface(window,.036,.031,.024)
+    window:SetBackdropBorderColor(.60,.47,.28,1)
     window:SetPoint("CENTER")
     window:SetFrameStrata("HIGH")
     window:SetClampedToScreen(true)
@@ -248,46 +299,72 @@ local function CreateWindow()
     window:RegisterForDrag("LeftButton")
     window:SetScript("OnDragStart", window.StartMoving)
     window:SetScript("OnDragStop", window.StopMovingOrSizing)
-    window.TitleText:SetText("NE Tools")
+    window.TitleText = Font(Text(window,"GameFontNormalLarge",77,-15,470,"NE Tools"),24,.98,.88,.70)
+    Font(Text(window,"GameFontHighlightSmall",79,-45,350,"Settings"),13,.76,.69,.57)
+    local portrait = window:CreateTexture(nil,"ARTWORK")
+    portrait:SetSize(45,45); portrait:SetPoint("TOPLEFT",19,-14); portrait:SetTexture(ICON)
+    local divider = Accent(window,"ARTWORK",.50,.38,.21,.9)
+    divider:SetPoint("TOPLEFT",16,-72); divider:SetPoint("TOPRIGHT",-16,-72); divider:SetHeight(1)
+    local close = Button(window,"X",0,0,34,function() window:Hide() end)
+    close:ClearAllPoints(); close:SetPoint("TOPRIGHT",-15,-15); close:SetSize(34,32)
     tinsert(UISpecialFrames, "AutosplitMainWindow")
-    window.generalTab = Button(window, "General", 18, -30, 116, function() SelectSection("general") end)
-    window.autosplitTab = Button(window, "Autosplit", 138, -30, 116, function() SelectSection("autosplit") end)
 
-    local general = CreateFrame("Frame", nil, window)
-    general:SetPoint("TOPLEFT", 0, -36)
-    general:SetSize(WINDOW_WIDTH, GENERAL_HEIGHT - 36)
-    window.generalPanel = general
-    Text(general, "GameFontNormalLarge", 20, -42, 450, "General")
-    Text(general, "GameFontHighlight", 20, -76, 600, "Minimap button")
-    window.minimapVisibility = Button(general, "Hide minimap button", 20, -105, 175, function()
+    local rail = CreateFrame("Frame",nil,window,"BackdropTemplate")
+    rail:SetPoint("TOPLEFT",16,-86); rail:SetPoint("BOTTOMLEFT",16,16); rail:SetWidth(170)
+    Surface(rail,.063,.056,.044)
+    window.categoryRail = rail
+    Font(Text(rail,"GameFontHighlightSmall",14,-14,143,"CATEGORIES"),12,.82,.69,.48)
+    window.generalTab = RailButton(rail,"General",-38,function() SelectSection("general") end)
+    window.autosplitTab = RailButton(rail,"Autosplit",-87,function() SelectSection("autosplit") end)
+    window.raidTab = RailButton(rail,"Raid Tools",-136,function() SelectSection("raid") end)
+    window.tabs = {general=window.generalTab, autosplit=window.autosplitTab, raid=window.raidTab}
+
+    local general, tools, panel = Page(window), Page(window), Page(window)
+    window.generalPanel, window.raidPanel, window.autosplitPanel = general, tools, panel
+    window.pages = {general=general, autosplit=panel, raid=tools}
+    Font(Text(general,"GameFontNormalLarge",18,-15,400,"General"),20,.98,.88,.70)
+    Font(Text(general,"GameFontHighlightSmall",19,-43,760,"Launcher and display preferences."),13,.78,.72,.61)
+    local launcher = CreateFrame("Frame",nil,general,"BackdropTemplate")
+    launcher:SetPoint("TOPLEFT",18,-76)
+    launcher:SetPoint("TOPRIGHT",-18,-76)
+    launcher:SetHeight(117)
+    Surface(launcher,.11,.091,.063)
+    Font(Text(launcher,"GameFontHighlight",13,-13,450,"Minimap button"),16,.97,.86,.65)
+    Font(Text(launcher,"GameFontHighlightSmall",13,-39,760,
+        "Drag the NE icon around the minimap to move it. Use /ne to open settings even when the icon is hidden."),13,.78,.72,.61)
+    window.minimapVisibility = Button(launcher, "Hide minimap button", 13, -70, 175, function()
         giveaway.db.minimapHidden = not giveaway.db.minimapHidden
         RefreshGeneral()
     end)
-    window.minimapReset = Button(general, "Reset position", 205, -105, 138, function()
+    window.minimapReset = Button(launcher, "Reset position", 197, -70, 138, function()
         giveaway.db.minimapAngle = DEFAULT_MINIMAP_ANGLE
         if minimapButton then PositionMinimap() end
     end)
-    Text(general, "GameFontHighlightSmall", 20, -150, 780,
-        "Drag the NE button around the minimap to move it. Type /netools to open NE Tools, even if the button is hidden.")
-    if Autosplit.SszorakStatus then
-        local check = CreateFrame("CheckButton", nil, general, "UICheckButtonTemplate")
-        check:SetPoint("TOPLEFT", 14, -183)
-        window.sszorakEnabled = check
-        Text(general, "GameFontHighlight", 45, -190, 145, "Sszorak Map")
-        check:SetScript("OnClick", function(self)
-            Autosplit.SetSszorakEnabled(self:GetChecked())
-            RefreshGeneral()
-        end)
-        window.sszorakOpen = Button(general, "Open Map", 205, -184, 138, Autosplit.OpenSszorakMap)
-        Text(general, "GameFontHighlightSmall", 20, -220, 780,
-            "Arrange your raid before the pull, or view the layout shared by your raid leader.")
-    end
-    Text(general, "GameFontDisableSmall", 20, -263, 780, "Night Eternal Tools for World of Warcraft Retail")
 
-    local panel = CreateFrame("Frame", nil, window)
-    panel:SetPoint("TOPLEFT", 0, -36)
-    panel:SetSize(WINDOW_WIDTH, AUTOSPLIT_HEIGHT - 36)
-    window.autosplitPanel = panel
+    Font(Text(tools,"GameFontNormalLarge",18,-15,400,"Raid Tools"),20,.98,.88,.70)
+    Font(Text(tools,"GameFontHighlightSmall",19,-43,760,"Encounter planning and raid assignments."),13,.78,.72,.61)
+    local mapCard = CreateFrame("Frame",nil,tools,"BackdropTemplate")
+    mapCard:SetPoint("TOPLEFT",18,-76); mapCard:SetPoint("TOPRIGHT",-18,-76); mapCard:SetHeight(182)
+    Surface(mapCard,.11,.091,.063)
+    Font(Text(mapCard,"GameFontNormalLarge",15,-13,415,"Sszorak Map"),18,.97,.86,.65)
+    Font(Text(mapCard,"GameFontHighlightSmall",15,-44,644,"20-player Mythic assignment map"),13,.82,.70,.49)
+    Font(Text(mapCard,"GameFontHighlightSmall",15,-68,655,
+        "Raid leaders and assistants assign spots and share the plan. Everyone else sees the shared map with their own spot highlighted."),13,.78,.72,.61)
+    Font(Text(mapCard,"GameFontHighlightSmall",15,-100,655,
+        "Use /ne sszorak to open the map directly."),13,.78,.72,.61)
+    if Autosplit.SszorakStatus then
+        local check = CreateFrame("CheckButton",nil,mapCard,"UICheckButtonTemplate")
+        check:SetPoint("TOPLEFT",10,-132); check:SetSize(29,29)
+        window.sszorakEnabled = check
+        Font(Text(mapCard,"GameFontHighlight",44,-140,200,"Enable Sszorak Map"),14,.93,.87,.76)
+        check:SetScript("OnClick",function(self)
+            Autosplit.SetSszorakEnabled(self:GetChecked())
+            RefreshRaidTools()
+        end)
+        window.sszorakOpen = Button(mapCard,"Open Map",242,-133,118,Autosplit.OpenSszorakMap)
+    end
+
+    Font(Text(panel,"GameFontNormalLarge",18,-12,415,"Autosplit"),20,.98,.88,.70)
     Text(panel, "GameFontNormalLarge", 20, -42, 440, "Your bags")
     Text(panel, "GameFontHighlightSmall", 20, -68, 455, "Click an item to give it away. Ctrl-click a stack to split it.")
 
@@ -368,7 +445,11 @@ local function CreateWindow()
     window.night = Text(panel, "GameFontDisableSmall", 20, -610, 805)
     SelectSection("autosplit")
     window:SetScript("OnShow", function()
-        if window.section == "general" then RefreshGeneral() else Autosplit.RefreshWindow() end
+        local w,h = UIParent:GetWidth(),UIParent:GetHeight()
+        if type(w) == "number" and type(h) == "number" and w > 320 and h > 240 then
+            window:SetScale(math.min(1,(w-24)/WINDOW_WIDTH,(h-24)/WINDOW_HEIGHT))
+        end
+        RefreshSection()
     end)
 end
 

@@ -3,7 +3,7 @@ local M = addon.SszorakModel
 local prefix = "NET_SSZ1"
 local frame, canvas, slider, sizeText, status, unlock, save, share
 local header, panel, panelToggle, modeButton, rosterScroll, rosterContent, ghost, nameValue, refresh, layoutWindow
-local rosterAllowed
+local rosterAllowed, panelTitle
 local rosterRows, panelWidth, scrollOffset, resizing = {}, 236, 0, false
 local tokens, empty, draft, incoming = {}, {}, {}, nil
 local pending, moved, incomingAuthor = {}, {}, nil
@@ -72,7 +72,10 @@ local function mayEdit()
         (public(UnitIsGroupLeader("player"), "boolean") == true or
         (UnitIsGroupAssistant and public(UnitIsGroupAssistant("player"), "boolean") == true))
 end
-local function showPanel() return mayEdit() and config().rosterOpen ~= false end
+local function showPanel()
+    if mayEdit() then return config().rosterOpen ~= false end
+    return config().viewOptions == true
+end
 local function ownRow(rows)
     for _, row in ipairs(rows) do if row.own then return row end end
 end
@@ -382,10 +385,10 @@ layoutWindow = function()
     header:SetWidth(canvas:GetWidth() * s)
     panel:SetScale(1 / s)
     panel:SetShown(shown)
-    panelToggle:SetShown(rosterAllowed)
-    local direction = shown and -1 or 1
-    panelToggle.upper:SetRotation(direction * -math.pi / 4)
-    panelToggle.lower:SetRotation(direction * math.pi / 4)
+    panelToggle.activeWash:SetShown(shown)
+    panelTitle:SetText(rosterAllowed and "Raid Roster" or "Map Settings")
+    rosterScroll:SetShown(rosterAllowed)
+    status:SetShown(rosterAllowed)
     local sw = math.max(108, panelWidth - 24)
     status:SetWidth(panelWidth - 22)
     for _, control in ipairs({modeButton, unlock, save, share}) do control:SetWidth(math.floor((panelWidth - 29) / 2)) end
@@ -397,8 +400,8 @@ layoutWindow = function()
         math.min(h - s * miniHeight / 2 - 5, h * (tonumber(db.y) or .5)))
     frame:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x / s, y / s)
     local mapTop = y + s * (miniHeight / 2 - 64)
-    local panelTop = math.min(h - 5, math.max(300, mapTop))
-    local panelH = math.min(688, panelTop - 5)
+    local panelTop = math.min(h - 5, math.max(rosterAllowed and 300 or 165, mapTop))
+    local panelH = math.min(rosterAllowed and 688 or 155, panelTop - 5)
     panel:SetSize(panelWidth, panelH)
     rosterScroll:SetSize(sw, math.max(40, panelH - 220))
     panel:ClearAllPoints()
@@ -476,28 +479,32 @@ local function createWindow()
     close:SetSize(23, 23)
     close:SetScript("OnClick", function() frame:Hide() end)
     panelToggle = CreateFrame("Button", "NEToolsSszorakRosterToggle", header)
-    panelToggle:SetPoint("CENTER", header, "TOPRIGHT", 0, -38)
-    panelToggle:SetSize(19, 25)
-    local dock = color(panelToggle, "BACKGROUND", .08,.19,.17,.98)
+    panelToggle:SetPoint("RIGHT", close, "LEFT", -2, 0)
+    panelToggle:SetSize(22,22)
+    local dock = color(panelToggle,"BACKGROUND",.055,.115,.104,.94)
     dock:SetAllPoints()
-    local line = color(panelToggle, "BORDER", .28,.49,.42,.95)
-    line:SetPoint("TOPLEFT", 1, -1); line:SetPoint("BOTTOMLEFT", 1, 1); line:SetWidth(1)
-    panelToggle.upper = color(panelToggle, "ARTWORK", .76,.89,.80,1)
-    panelToggle.lower = color(panelToggle, "ARTWORK", .76,.89,.80,1)
-    panelToggle.upper:SetSize(8, 2); panelToggle.upper:SetPoint("CENTER", 0, 2)
-    panelToggle.lower:SetSize(8, 2); panelToggle.lower:SetPoint("CENTER", 0, -2)
-    local hover = color(panelToggle, "HIGHLIGHT", .53,.78,.69,.19)
+    panelToggle.activeWash = color(panelToggle,"ARTWORK",.34,.56,.45,.32)
+    panelToggle.activeWash:SetAllPoints()
+    local hover = color(panelToggle,"HIGHLIGHT",.53,.78,.69,.20)
     hover:SetAllPoints()
+    local gear = panelToggle:CreateTexture(nil,"OVERLAY")
+    gear:SetPoint("CENTER");gear:SetSize(16,16)
+    if C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo("common-icon-settings") then
+        gear:SetAtlas("common-icon-settings")
+    else
+        gear:SetTexture("Interface\\Icons\\INV_Misc_Gear_01")
+        gear:SetTexCoord(.10,.90,.10,.90)
+    end
     panelToggle:SetScript("OnClick", function()
-        if not mayEdit() then return end
-        config().rosterOpen = not showPanel()
+        if mayEdit() then config().rosterOpen = not showPanel()
+        else config().viewOptions = not showPanel() end
         if activeDrag then stopDrag(activeDrag, false) end
         layoutWindow()
         refresh()
     end)
     panelToggle:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText(showPanel() and "Collapse roster" or "Show roster")
+        GameTooltip:SetText(showPanel() and "Close map settings" or "Open map settings")
         GameTooltip:Show()
     end)
     panelToggle:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -507,8 +514,8 @@ local function createWindow()
     panel:EnableMouse(true)
     local fill = color(panel, "BACKGROUND", .055,.105,.096,.98)
     fill:SetAllPoints()
-    local title = label(panel, "GameFontNormalLarge", "TOPLEFT", panel, "TOPLEFT", 12, -12, "Raid Roster")
-    title:SetTextColor(.86,.94,.90)
+    panelTitle = label(panel, "GameFontNormalLarge", "TOPLEFT", panel, "TOPLEFT", 12, -12, "Map Settings")
+    panelTitle:SetTextColor(.86,.94,.90)
 
     local function mode()
         config().compact = not isCompact()
@@ -556,10 +563,15 @@ local function createWindow()
         -- until the pointer has released it, so its track cannot chase the thumb.
         if not resizing then layoutWindow(); refresh() end
     end)
-    slider:SetScript("OnMouseDown", function() resizing = true end)
+    local originalSize
+    slider:SetScript("OnMouseDown", function()
+        resizing = true
+        originalSize = tonumber(config().size) or 90
+    end)
     local function finishResize()
         if not resizing then return end
         resizing = false
+        if isCompact() and config().size and config().size ~= originalSize then config().compact = false end
         layoutWindow()
         refresh()
     end
@@ -604,7 +616,7 @@ local function createWindow()
 end
 function addon.OpenSszorakMap()
     if not config().enabled and not incoming then
-        notify("Enable Sszorak Map in NE Tools → General.")
+        notify("Enable Sszorak Map in NE Tools → Raid Tools.")
         return
     end
     local _, leader = roster()

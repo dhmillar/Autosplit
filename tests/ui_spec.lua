@@ -295,6 +295,18 @@ C_Container.SplitContainerItem = function(bag, slot, quantity)
 end
 assert(loadfile("RaidEngine.lua"))("Autosplit", addon)
 assert(loadfile("RaidGiveaway.lua"))("Autosplit", addon)
+local mapEnabled, mapShared, mapOpens = false, false, 0
+function addon.SszorakStatus() return mapEnabled, mapShared end
+function addon.SetSszorakEnabled(value) mapEnabled = not not value end
+function addon.OpenSszorakMap() mapOpens = mapOpens + 1 end
+function Frame:SetChecked(value) self.checked = value end
+function Frame:GetChecked() return self.checked end
+function Frame:GetHeight() return self.height or 720 end
+function Frame:SetScale(value) self.scale = value end
+for _, method in ipairs({"SetBackdrop","SetBackdropColor","SetBackdropBorderColor","SetFont","SetFontString"}) do
+    Frame[method] = function() end
+end
+UIParent.width = 1180
 assert(loadfile("RaidWindow.lua"))("Autosplit", addon)
 Event("PLAYER_LOGIN")
 local raidTests = 0
@@ -357,6 +369,39 @@ raidTest("minimap click opens General, even from Autosplit", function()
     AutosplitMinimapButton:Fire("OnClick"); eq(window:IsShown(), true)
     eq(window.generalPanel:IsShown(), true)
     window.autosplitTab:Fire("OnClick")
+end)
+raidTest("Raid Tools has its own category and map controls", function()
+    local w = AutosplitMainWindow
+    eq(w.raidTab:GetText(), "Raid Tools")
+    eq(w.raidTab.parent, w.categoryRail)
+    assert(w.scale < 1, "settings should fit the 720px test display")
+    w.generalTab:Fire("OnClick")
+    eq(w.sszorakEnabled:IsShown(),false)
+    eq(w.raidPanel:IsShown(),false)
+    local before=scans
+    w.raidTab:Fire("OnClick")
+    eq(w.raidTab.selected,true)
+    eq(w.raidPanel:IsShown(),true)
+    eq(w.generalPanel:IsShown(),false)
+    eq(w.autosplitPanel:IsShown(),false)
+    eq(w.sszorakEnabled:IsShown(),true)
+    eq(w.sszorakEnabled:GetChecked(),false)
+    eq(w.sszorakOpen.enabled,false)
+    mapShared=true
+    addon.RefreshSszorakSettings()
+    eq(w.sszorakOpen.enabled,true)
+    w.sszorakOpen:Fire("OnClick")
+    eq(mapOpens,1)
+    mapShared=false
+    w.sszorakEnabled:SetChecked(true)
+    w.sszorakEnabled:Fire("OnClick")
+    eq(mapEnabled,true)
+    eq(w.sszorakOpen.enabled,true)
+    eq(scans,before)
+    AutosplitMinimapButton:Fire("OnClick")
+    eq(w.generalPanel:IsShown(),true)
+    eq(w.raidPanel:IsShown(),false)
+    w.autosplitTab:Fire("OnClick")
 end)
 raidTest("General separates display settings without scanning Autosplit bags", function()
     local window = AutosplitMainWindow
