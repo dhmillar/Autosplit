@@ -222,3 +222,9 @@ function M.LayoutName(name)
     name = name:match("^%s*(.-)%s*$")
     if name ~= "" and #name <= 48 and not name:find("[%c|]") then return name end
 end
+
+-- Canvas crop preserves the encounter's original saved coordinates on the wire.
+M.CanvasWidth, M.CanvasHeight = 450, 503
+function M.CanvasPoint(x, y)
+    return 668 * x / 1000 - 66, 478 * y / 1000
+end

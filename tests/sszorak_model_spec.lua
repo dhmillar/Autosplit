@@ -70,3 +70,14 @@ for _,data in ipairs(M.Encode(saved,192,"Mythic: Run One")) do
 end
 eq(storedName,"Mythic: Run One")
 eq(result[playerB].slot,17)
+
+local minX,minY,maxX,maxY=1e9,1e9,0,0
+for slot=1,M.Capacity do
+    local p=M.DefaultSpot(slot)
+    local x,y=M.CanvasPoint(p.x,p.y)
+    minX,minY,maxX,maxY=math.min(minX,x),math.min(minY,y),math.max(maxX,x),math.max(maxY,y)
+end
+local margin = minY - 26.5
+for _, other in ipairs({minX-26.5,M.CanvasWidth-maxX-26.5,M.CanvasHeight-maxY-26.5}) do
+    assert(math.abs(other-margin)<1,"Map border is not even around the outer circles")
+end

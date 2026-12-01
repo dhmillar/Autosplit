@@ -13,8 +13,13 @@ OUT = Path(__file__).resolve().parents[1] / "Autosplit"
 arena = Image.open(sys.argv[1]).convert("RGB")
 ref = Image.open(sys.argv[2]).convert("RGB")
 assert arena.size == (2560,1440) and ref.size == (755,540), "Expected the registered sources"
-crop = arena.transform((755,540), Image.Transform.AFFINE,
-                       (1.1067,0,911.1,0,1.1058,683.1),resample=Image.Resampling.BICUBIC)
+# Crop at the visible circle bounds, using the top circle margin on all sides.
+# Original logical map space is 668 × 478. Current crop is x 66..516 and y 0..503.
+sx, sy = 1.1067 * 755 / 668, 1.1058 * 540 / 478
+crop = arena.transform((675, 755), Image.Transform.AFFINE,
+                       (sx * 450 / 675, 0, 911.1 + 66 * sx,
+                        0, sy * 503 / 755, 683.1),
+                       resample=Image.Resampling.BICUBIC)
 crop.resize((1024,1024),Image.Resampling.LANCZOS).save(OUT/"SszorakArena.tga")
 
 boss = ref.crop((292,350,372,445)).convert("RGBA")

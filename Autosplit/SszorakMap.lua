@@ -2,16 +2,16 @@ local _, addon = ...
 local M = addon.SszorakModel
 local prefix = "NET_SSZ1"
 local frame, canvas, slider, sizeText, status, unlock, save, share
-local header, panel, panelToggle, modeButton, rosterScroll, rosterContent, ghost, nameValue, refresh, layoutWindow
+local header, panel, panelToggle, editButton, rosterScroll, rosterContent, ghost, nameValue, refresh, layoutWindow
 local rosterAllowed, panelTitle, sync, load, saveDialog, layoutEdit, saveHint
 local layoutPicker, pickerScroll, pickerHint, pickerButtons = nil,nil,nil,{}
-local draftInitialized, activeName, viewerLayout
+local draftInitialized, activeName, viewerLayout, editMode
 local rosterRows, panelWidth, scrollOffset, resizing = {}, 236, 0, false
 local tokens, empty, draft, incoming = {}, {}, {}, nil
 local pending, moved, incomingAuthor = {}, {}, nil
 local knownLeader, activeDrag, moving, cachedRows, cachedLeader
 local serial, generation, announced, channelReady = 0, 0, false, false
-local width, height, miniHeight = 700, 558, 558
+local width, height, miniHeight = M.CanvasWidth + 32, M.CanvasHeight + 32, M.CanvasHeight + 32
 
 local function public(v, kind)
     if issecretvalue and issecretvalue(v) then return nil end
@@ -22,7 +22,6 @@ local function config()
     if type(AutosplitCharDB.sszorak) ~= "table" then AutosplitCharDB.sszorak = {} end
     return AutosplitCharDB.sszorak
 end
-local function isCompact() return config().compact == true end
 local function notify(text)
     if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage("|cff65d6abNE Tools:|r " .. text) end
 end
@@ -74,6 +73,9 @@ local function mayEdit()
         (public(UnitIsGroupLeader("player"), "boolean") == true or
         (UnitIsGroupAssistant and public(UnitIsGroupAssistant("player"), "boolean") == true))
 end
+local function mayModify()
+    return editMode and mayEdit() and not InCombatLockdown()
+end
 local function showPanel()
     if mayEdit() then return config().rosterOpen ~= false end
     return config().viewOptions == true
@@ -112,7 +114,8 @@ local function button(parent, text, x, y, w, click)
 end
 local function place(token, spot)
     token:ClearAllPoints()
-    token:SetPoint("CENTER", canvas, "TOPLEFT", canvas:GetWidth() * spot.x / 1000, -canvas:GetHeight() * spot.y / 1000)
+    local x,y = M.CanvasPoint(spot.x,spot.y)
+    token:SetPoint("CENTER", canvas, "TOPLEFT", x, -y)
 end
 local function palette(row)
     local c = row and row.class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[row.class]
@@ -132,7 +135,7 @@ local function dragText()
     ghost:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", x / s + 10, y / s + 9)
 end
 local function beginDrag(source)
-    if isCompact() or not mayEdit() or InCombatLockdown() or not source.row then return end
+    if not mayModify() or not source.row then return end
     activeDrag = source
     GameTooltip:Hide()
     ghost.title:SetText(shortName(source.row))
@@ -146,17 +149,17 @@ local function stopDrag(source, finish)
     activeDrag = nil
     ghost:SetScript("OnUpdate", nil)
     ghost:Hide()
-    if not finish or not source.row or not mayEdit() or InCombatLockdown() then return end
+    if not finish or not source.row or not mayModify() then return end
     local left, top, scale = canvas:GetLeft(), canvas:GetTop(), canvas:GetEffectiveScale()
     if not left or not top or scale <= 0 then return end
     local x, y = GetCursorPosition()
     x, y = x / scale - left, top - y / scale
-    local w, h = canvas:GetSize()
     -- Hit test against fixed circle centers. Empty space never changes an assignment.
     local closest, best
     for slot = 1, M.Capacity do
         local p = M.DefaultSpot(slot)
-        local dx, dy = x - w * p.x / 1000, y - h * p.y / 1000
+        local cx,cy = M.CanvasPoint(p.x,p.y)
+        local dx, dy = x - cx, y - cy
         local d = dx * dx + dy * dy
         if d <= 30 * 30 and (not best or d < best) then closest, best = slot, d end
     end
@@ -186,7 +189,7 @@ local function rowTooltip(source)
     GameTooltip:SetOwner(source, "ANCHOR_RIGHT")
     GameTooltip:SetText(row.name)
     if row.own then GameTooltip:AddLine("Your assigned position", 0.5, 1, 0.8) end
-    if mayEdit() then GameTooltip:AddLine("Drag the name onto a circle.", 0.8, 0.85, 0.84) end
+    if mayModify() then GameTooltip:AddLine("Drag the name onto a circle.", 0.8, 0.85, 0.84) end
     GameTooltip:Show()
 end
 local function makeRosterRow()
@@ -271,9 +274,10 @@ refresh = function(message)
     if edit and complete and not overCapacity and not draftInitialized then
         draft, draftInitialized = M.SyncRoster(rows,draft), true
     end
-    local editing = edit and not isCompact() and complete and not overCapacity and not InCombatLockdown()
+    if not edit or overCapacity then editMode = false end
+    local editing = edit and mayModify() and complete and not overCapacity
     local layout = not overCapacity and (edit and draft or viewerLayout or incoming)
-    local count, own, filled, mini, entries = 0, nil, {}, isCompact(), {}
+    local count, own, filled, mini, entries = 0, nil, {}, frame:GetScale() < .40, {}
     for index, row in ipairs(rows) do
         local spot = layout and layout[row.guid]
         if spot then
@@ -318,10 +322,13 @@ refresh = function(message)
         marker.number:SetFont(font,math.floor((mini and 8 or 11) / frame:GetScale() + .5),"OUTLINE")
     end
     local allowed = editing
+    if not allowed and saveDialog:IsShown() then saveDialog:Hide() end
     renderRoster(entries, editing)
-    save:SetShown(not mini and not not edit)
-    share:SetShown(not mini and not not edit)
-    sync:SetShown(not mini and not not edit)
+    editButton:SetText(editMode and "Done Editing" or "Edit")
+    editButton:SetEnabled(not not (edit and complete and not overCapacity and not InCombatLockdown()))
+    save:SetShown(not not edit)
+    share:SetShown(not not edit)
+    sync:SetShown(not not edit)
     sync:SetEnabled(not not allowed)
     load:SetEnabled(not (mayEdit() and InCombatLockdown()))
     save:SetEnabled(not not allowed)
@@ -369,7 +376,7 @@ end
 local function capture()
     local rows, leader, complete = roster()
     validateSession(leader)
-    if not mayEdit() or InCombatLockdown() or not complete or #rows > M.Capacity or not leader or not canAssign(ownRow(rows)) then return end
+    if not mayModify() or not complete or #rows > M.Capacity or not leader or not canAssign(ownRow(rows)) then return end
     return M.Canonical(draft)
 end
 local function sendLayout(layout, name)
@@ -479,15 +486,11 @@ layoutWindow = function()
     local w, h = UIParent:GetSize()
     if w <= 0 or h <= 0 then return end
     rosterAllowed = not not mayEdit()
-    local requested, mini, shown = tonumber(db.size) or 60, isCompact(), showPanel()
-    local minimapWidth = 174
-    if Minimap and Minimap.GetWidth and Minimap.GetEffectiveScale then
-        minimapWidth = Minimap:GetWidth() * Minimap:GetEffectiveScale() / UIParent:GetEffectiveScale()
-    end
-    local compactWidth = math.max(152, math.min(232, minimapWidth))
+    local requested = math.max(35, math.min(130, tonumber(db.size) or 60))
+    local shown = showPanel()
     panelWidth = math.min(rosterAllowed and 352 or 244, math.max(178, math.floor(w * .44)))
     local sideSpace = shown and panelWidth + 8 or 0
-    local s = math.min(mini and compactWidth / width or requested / 100,
+    local s = math.min(requested / 100,
         (w - sideSpace) / (width + 12), h / (miniHeight + 12))
     frame:SetScale(s)
     frame:SetHeight(miniHeight)
@@ -501,15 +504,18 @@ layoutWindow = function()
     status:SetShown(rosterAllowed)
     local sw = math.max(108, panelWidth - 24)
     status:SetWidth(panelWidth - 22)
-    for _, control in ipairs({modeButton, unlock, save, share, sync, load}) do control:SetWidth(math.floor((panelWidth - 29) / 2)) end
-    modeButton:SetText(mini and "Expand" or "Compact")
+    for _, control in ipairs({editButton, unlock, save, share, sync, load}) do control:SetWidth(math.floor((panelWidth - 29) / 2)) end
+    editButton:SetShown(rosterAllowed)
+    unlock:ClearAllPoints()
+    if rosterAllowed then unlock:SetPoint("TOPRIGHT",-10,-38)
+    else unlock:SetPoint("TOPLEFT",10,-38) end
     frame:ClearAllPoints()
     local x = math.max(s * width / 2 + 5,
         math.min(w - sideSpace - s * width / 2 - 5, w * (tonumber(db.x) or .5)))
     local y = math.max(s * miniHeight / 2 + 5,
         math.min(h - s * miniHeight / 2 - 5, h * (tonumber(db.y) or .5)))
     frame:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x / s, y / s)
-    local mapTop = y + s * (miniHeight / 2 - 64)
+    local mapTop = y + s * (miniHeight / 2 - 16)
     local panelTop = math.min(h - 5, math.max(rosterAllowed and 373 or 197, mapTop))
     local panelH = math.min(rosterAllowed and 688 or 185, panelTop - 5)
     if layoutPicker then layoutPicker:SetHeight(math.min(247,panelH-12)) end
@@ -520,7 +526,7 @@ layoutWindow = function()
     local actual = math.floor(s * 100 + .5)
     load:ClearAllPoints()
     load:SetPoint("TOPRIGHT",-10,rosterAllowed and -184 or -146)
-    sizeText:SetText(mini and "Compact" or actual < requested and ("%d%% (fit)"):format(actual) or ("%d%%"):format(requested))
+    sizeText:SetText(actual < requested and ("%d%% (fit)"):format(actual) or ("%d%%"):format(requested))
 end
 local function stopMove()
     if not moving then return end
@@ -545,13 +551,13 @@ local function createWindow()
     frame:EnableMouse(true)
     tinsert(UISpecialFrames, "NEToolsSszorakWindow")
     frame:SetScript("OnHide", function()
-        resizing = false
+        resizing, editMode = false,false
         if activeDrag then stopDrag(activeDrag, false) end
         stopMove()
     end)
     canvas = CreateFrame("Frame", nil, frame)
-    canvas:SetPoint("TOPLEFT", 16, -64)
-    canvas:SetSize(width - 32, 478)
+    canvas:SetPoint("TOPLEFT", 16, -16)
+    canvas:SetSize(M.CanvasWidth, M.CanvasHeight)
     local art = canvas:CreateTexture(nil, "BACKGROUND")
     art:SetAllPoints()
     art:SetTexture("Interface\\AddOns\\Autosplit\\SszorakArena")
@@ -572,11 +578,13 @@ local function createWindow()
     local boss = canvas:CreateTexture(nil, "ARTWORK")
     boss:SetTexture("Interface\\AddOns\\Autosplit\\SszorakBoss")
     boss:SetSize(71, 84)
-    boss:SetPoint("CENTER", canvas, "TOPLEFT", canvas:GetWidth() * (332/755), -canvas:GetHeight() * (397.5/540))
+    local bossX,bossY = M.CanvasPoint(1000*332/755,1000*397.5/540)
+    boss:SetPoint("CENTER", canvas, "TOPLEFT", bossX, -bossY)
     local flame = canvas:CreateTexture(nil, "ARTWORK")
     flame:SetTexture("Interface\\AddOns\\Autosplit\\SszorakFlame")
     flame:SetSize(27, 28)
-    flame:SetPoint("CENTER", canvas, "TOPLEFT", canvas:GetWidth() * (361.5/755), -canvas:GetHeight() * (28/540))
+    local flameX,flameY = M.CanvasPoint(1000*361.5/755,1000*28/540)
+    flame:SetPoint("CENTER", canvas, "TOPLEFT", flameX, -flameY)
     header = CreateFrame("Frame", nil, frame)
     header:SetPoint("TOPRIGHT", canvas, "TOPRIGHT", 0, 0)
     header:SetHeight(22)
@@ -630,15 +638,17 @@ local function createWindow()
     panelTitle = label(panel, "GameFontNormalLarge", "TOPLEFT", panel, "TOPLEFT", 12, -12, "Map Settings")
     panelTitle:SetTextColor(.86,.94,.90)
 
-    local function mode()
-        config().compact = not isCompact()
-        if activeDrag then stopDrag(activeDrag, false) end
-        layoutWindow()
+    editButton = button(panel,"Edit",10,0,104,function()
+        if not mayEdit() or InCombatLockdown() then return end
+        local rows,_,complete = roster()
+        if not complete or #rows > M.Capacity or not canAssign(ownRow(rows)) then return end
+        if activeDrag then stopDrag(activeDrag,false) end
+        editMode = not editMode
+        if not editMode then saveDialog:Hide() end
         refresh()
-    end
-    modeButton = button(panel, "Expand", 10, 0, 104, mode)
-    modeButton:ClearAllPoints()
-    modeButton:SetPoint("TOPLEFT", 10, -38)
+    end)
+    editButton:ClearAllPoints()
+    editButton:SetPoint("TOPLEFT",10,-38)
     unlock = button(panel, "", 0, 0, 104, function()
         config().unlocked = not config().unlocked
         unlock:SetText(config().unlocked and "Lock" or "Unlock")
@@ -671,20 +681,15 @@ local function createWindow()
         end)
         return control, valueText
     end
-    slider, sizeText = makeSlider("Expanded map size", "size", -76, 60, 130, 5, 60, function()
+    slider, sizeText = makeSlider("Map size", "size", -76, 35, 130, 5, 60, function()
         -- Resizing the linked map reanchors the roster. Keep the slider still
         -- until the pointer has released it, so its track cannot chase the thumb.
         if not resizing then layoutWindow(); refresh() end
     end)
-    local originalSize
-    slider:SetScript("OnMouseDown", function()
-        resizing = true
-        originalSize = tonumber(config().size) or 60
-    end)
+    slider:SetScript("OnMouseDown", function() resizing = true end)
     local function finishResize()
         if not resizing then return end
         resizing = false
-        if isCompact() and config().size and config().size ~= originalSize then config().compact = false end
         layoutWindow()
         refresh()
     end
@@ -801,6 +806,9 @@ for _, event in ipairs({"PLAYER_LOGIN", "GROUP_ROSTER_UPDATE", "PLAYER_ENTERING_
     "CHAT_MSG_ADDON"}) do events:RegisterEvent(event) end
 events:SetScript("OnEvent", function(_, event, p, message, channel, sender)
     if event == "PLAYER_LOGIN" then
+        local db = config()
+        if db.compact and db.size == nil then db.size = 35 end
+        db.compact = nil
         draft = M.Canonical(config().layout)
         draftInitialized = next(draft) ~= nil
         if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix and C_ChatInfo.SendAddonMessage then
