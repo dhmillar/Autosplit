@@ -7,6 +7,8 @@ function Frame:Fire(k, ...) if self.scripts[k] then return self.scripts[k](self,
 function Frame:RegisterEvent(k) self.events[k] = true end
 function Frame:SetText(v) self.text = v end
 function Frame:GetText() return self.text end
+function Frame:SetChecked(v) self.checked=v end
+function Frame:GetChecked() return self.checked end
 function Frame:SetEnabled(v) self.enabled = v end
 function Frame:SetShown(v) if v then self:Show() else self:Hide() end end
 function Frame:Show() self.shown = true end
@@ -59,17 +61,17 @@ C_ChatInfo = {RegisterAddonMessagePrefix=function(p) assert(p=="NET_SSZ1"); retu
 C_Timer = {After=function(_, f) timers[#timers+1] = f end}
 local guidA, guidB = "Player-1234-00000001", "Player-1235-00000002"
 local rows = {{guidA,"Leader","OtherRealm","HUNTER"},{guidB,"Member","HomeRealm","MAGE"}}
-local raid, leader, self, combat, secret, assistant = true, guidA, guidA, false, {}, nil
+local raid, leader, self, combat, secret, assistant, unavailable = true, guidA, guidA, false, {}, nil, nil
 function IsInRaid() return raid end
 function GetNumGroupMembers() return #rows end
 function GetNormalizedRealmName() return "HomeRealm" end
 function GetTime() return 10 end
 function InCombatLockdown() return combat end
 function issecretvalue(v) return v == secret end
-function UnitIsGroupLeader() return leader == self end
-function UnitIsGroupAssistant() return assistant == self end
+function UnitIsGroupLeader(u) if u == "player" then return leader == self end; local i=tonumber(u:match("%d+")); return i and rows[i] and rows[i][1]==leader or false end
+function UnitIsGroupAssistant(u) if u == "player" then return assistant == self end; local i=tonumber(u:match("%d+")); return i and rows[i] and rows[i][1]==assistant or false end
 local function unit(u) return rows[tonumber(u:match("%d+"))] end
-function UnitGUID(u) if u == "player" then return self end; return unit(u)[1] end
+function UnitGUID(u) if u == "player" then return self end; local g=unit(u)[1]; if g~=unavailable then return g end end
 function UnitFullName(u) local r=unit(u); return r[2],r[3] end
 function GetRaidRosterInfo(i)
     local r=rows[i]
@@ -122,6 +124,7 @@ eq(window.scale,.60)
 local save = find("Save Layout","Button")
 local share = find("Share / Update","Button")
 eq(share.enabled,false)
+eq(save.enabled,true)
 edit:Fire("OnClick")
 eq(share.enabled,true)
 eq(edit.text,"Done Editing")
@@ -142,7 +145,7 @@ eq(share.enabled,false)
 eq(save.enabled,false)
 share:Fire("OnClick")
 eq(#sent,0)
-eq(empty20:IsShown(),true)
+eq(empty20:IsShown(),false)
 for i=21,3,-1 do rows[i]=nil end
 e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
 eq(empty20:IsShown(),true)
@@ -224,7 +227,7 @@ eq(share:IsShown(),false)
 eq(toggle:IsShown(),true)
 eq(panel:IsShown(),false)
 assert(find("2/20 assigned  |  Your spot: 2","FontString"))
-eq(rosterButton(guidA).alpha,.30)
+eq(rosterButton(guidA).alpha,.70)
 eq(rosterButton(guidB).alpha,1)
 local function mapMarker(guid)
     for _,f in ipairs(frames) do
@@ -232,14 +235,20 @@ local function mapMarker(guid)
     end
     error("missing map marker")
 end
-eq(mapMarker(guidA).alpha,.30)
+eq(mapMarker(guidA).alpha,.70)
 eq(mapMarker(guidB).alpha,1)
+local dim = NEToolsSszorakDimOthers
+eq(dim:GetChecked(),true)
+dim:SetChecked(false); dim:Fire("OnClick")
+eq(mapMarker(guidA).alpha,1)
+dim:SetChecked(true); dim:Fire("OnClick")
+eq(mapMarker(guidA).alpha,.70)
 slider:Fire("OnValueChanged",35)
 eq(mapMarker(guidA).name:IsShown(),true)
 eq(mapMarker(guidB).name:IsShown(),true)
 eq(mapMarker(guidA).name.text,"Lead")
 eq(mapMarker(guidB).name.text,"Memb")
-eq(mapMarker(guidA).alpha,.30)
+eq(mapMarker(guidA).alpha,.70)
 eq(mapMarker(guidB).alpha,1)
 eq(rosterButton(guidB).parent.parent:IsShown(),false)
 toggle:Fire("OnClick")
@@ -287,6 +296,7 @@ assistant=guidB
 e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
 addon.SetSszorakEnabled(true)
 eq(share.enabled,false)
+eq(save.enabled,true)
 edit:Fire("OnClick")
 eq(share.enabled,true)
 eq(rosterButton(guidA).alpha,1)
@@ -318,11 +328,11 @@ slider:Fire("OnValueChanged",35)
 eq(math.floor(window.w * window.scale + .5),169)
 eq(share.enabled,false)
 eq(rosterButton(guidA).alpha,1)
-eq(rosterButton(guidB).alpha,.30)
+eq(rosterButton(guidB).alpha,.70)
 slider:Fire("OnValueChanged",105)
 eq(window.scale,1.05)
 eq(share.enabled,false)
-eq(rosterButton(guidB).alpha,.30)
+eq(rosterButton(guidB).alpha,.70)
 edit:Fire("OnClick")
 eq(share.enabled,true)
 self=guidB
@@ -356,3 +366,28 @@ save:Fire("OnClick")
 NEToolsSszorakLayoutName:SetText("  ")
 NEToolsSszorakLayoutName:Fire("OnEnterPressed")
 eq(NEToolsSszorakSave:IsShown(),true)
+
+-- A stale previous session must not strand a new raid leader with an empty map.
+raid=false; e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
+AutosplitCharDB.sszorak.layout={["Player-999-000005AA"]=addon.SszorakModel.DefaultSpot(9)}
+raid=true; unavailable=rows[2][1]
+e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
+addon.SetSszorakEnabled(true)
+eq(mapMarker(guidA).alpha,1)
+eq(share.enabled,false)
+local shortPanel = panel.h
+local beforeLocalSave=#sent
+eq(save.enabled,true)
+saveNamed("Partial roster")
+eq(#sent,beforeLocalSave)
+eq(AutosplitCharDB.sszorak.layouts["local:partial roster"].name,"Partial roster")
+eq(find("Load Layout","Button").point[1],"TOPLEFT")
+eq(find("Load Layout","Button").point[3],-211)
+unavailable=nil
+for i=3,20 do rows[i] = {("Player-1234-%08X"):format(i),"Player"..i,"HomeRealm","MAGE"} end
+e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
+eq(mapMarker(rows[20][1]).number.text,20)
+assert(panel.h > shortPanel,"Roster grows only when it needs rows")
+for i=20,3,-1 do rows[i]=nil end
+e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
+assert(panel.h < 400,"Roster footer follows the last row")

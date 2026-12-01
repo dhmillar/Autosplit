@@ -5,7 +5,8 @@ local frame, canvas, slider, sizeText, status, unlock, save, share
 local header, panel, panelToggle, editButton, rosterScroll, rosterContent, ghost, nameValue, refresh, layoutWindow
 local rosterAllowed, panelTitle, sync, load, saveDialog, layoutEdit, saveHint
 local layoutPicker, pickerScroll, pickerHint, pickerButtons = nil,nil,nil,{}
-local draftInitialized, activeName, viewerLayout, editMode
+local draftInitialized, activeName, viewerLayout, editMode, preserveDraft
+local dimCheck, rosterCount, previousRowHeight = nil, 0, nil
 local rosterRows, panelWidth, scrollOffset, resizing = {}, 236, 0, false
 local tokens, empty, draft, incoming = {}, {}, {}, nil
 local pending, moved, incomingAuthor = {}, {}, nil
@@ -21,6 +22,9 @@ local function config()
     if type(AutosplitCharDB) ~= "table" then AutosplitCharDB = {} end
     if type(AutosplitCharDB.sszorak) ~= "table" then AutosplitCharDB.sszorak = {} end
     return AutosplitCharDB.sszorak
+end
+local function otherOpacity()
+    return config().dimOthers ~= false and .70 or 1
 end
 local function notify(text)
     if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage("|cff65d6abNE Tools:|r " .. text) end
@@ -48,10 +52,15 @@ local function roster()
         local unit = "raid" .. index
         local fallback, rank, _, _, _, class = GetRaidRosterInfo(index)
         local guid = public(UnitGUID(unit), "string")
+        local nativeRank = public(rank, "number")
         local name = fullName(unit, fallback)
         if M.ValidGUID(guid) and name and not seen[guid] then
+            local own = guid == self
+            local rankUnit = own and "player" or unit
+            if nativeRank ~= 2 and public(UnitIsGroupLeader(rankUnit),"boolean") == true then nativeRank = 2
+            elseif not nativeRank and UnitIsGroupAssistant and public(UnitIsGroupAssistant(rankUnit),"boolean") == true then nativeRank = 1 end
             local row = {guid = guid, name = name, class = public(class, "string"),
-                rank = public(rank, "number"), own = guid == self}
+                rank = nativeRank, own = own}
             seen[guid] = true
             rows[#rows + 1] = row
             if row.rank == 2 then leader = row end
@@ -89,7 +98,7 @@ local function validateSession(leader)
     if (key or not IsInRaid()) and key ~= knownLeader then
         knownLeader, incoming, incomingAuthor, pending, announced = key, nil, nil, {}, false
         draft, moved = M.Canonical(config().layout), {}
-        draftInitialized, activeName, viewerLayout = next(draft) ~= nil,nil,nil
+        draftInitialized, activeName, viewerLayout, preserveDraft = next(draft) ~= nil,nil,nil,false
         generation = generation + 1
     end
 end
@@ -226,7 +235,7 @@ local function renderRoster(entries, editing)
         b.name:SetWidth(listWidth - 43)
         b.name:SetText(shortName(entry.row))
         b.name:SetTextColor(r,g,blue)
-        b:SetAlpha((editing or entry.row.own) and 1 or .30)
+        b:SetAlpha((editing or entry.row.own) and 1 or otherOpacity())
         b:Show()
     end
     for i=#entries+1,#rosterRows do rosterRows[i]:Hide(); rosterRows[i].row = nil end
@@ -271,12 +280,25 @@ refresh = function(message)
     local total = public(GetNumGroupMembers(), "number") or 0
     local overCapacity = IsInRaid() and (total > M.Capacity or #rows > M.Capacity)
     local edit = (mayEdit() or (InCombatLockdown() and config().enabled)) and canAssign(ownRow(rows))
-    if edit and complete and not overCapacity and not draftInitialized then
-        draft, draftInitialized = M.SyncRoster(rows,draft), true
+    local provisional
+    if (edit or mayEdit()) and not overCapacity and #rows > 0 and not preserveDraft then
+        local hasMatch = false
+        for _, row in ipairs(rows) do if draft[row.guid] then hasMatch = true; break end end
+        -- Only bootstrapping may fill automatically; selected plans never do.
+        if not draftInitialized or (complete and not hasMatch) then
+            draft, draftInitialized = M.SyncRoster(rows,draft), complete
+        elseif not complete and not hasMatch then
+            provisional = M.SyncRoster(rows,draft)
+        end
+    end
+    if overCapacity and mayEdit() and not preserveDraft and #rows > 0 then
+        local first = {}
+        for i=1,math.min(#rows,M.Capacity) do first[i] = rows[i] end
+        provisional = M.SyncRoster(first,draft)
     end
     if not edit or overCapacity then editMode = false end
     local editing = edit and mayModify() and complete and not overCapacity
-    local layout = not overCapacity and (edit and draft or viewerLayout or incoming)
+    local layout = (edit or mayEdit()) and (provisional or draft) or viewerLayout or incoming
     local count, own, filled, mini, entries = 0, nil, {}, frame:GetScale() < .40, {}
     for index, row in ipairs(rows) do
         local spot = layout and layout[row.guid]
@@ -308,7 +330,7 @@ refresh = function(message)
             b.name:SetFont(font, math.max(12, math.floor(pixels / s + .5)), mini and "OUTLINE" or "THICKOUTLINE")
             b.name:SetTextColor(1,1,1)
             b.name:SetText(M.MapLabel(shortName(row), s))
-            b:SetAlpha((editing or row.own) and 1 or .30)
+            b:SetAlpha((editing or row.own) and 1 or otherOpacity())
             place(b, spot)
             b:Show()
         elseif edit and not overCapacity then
@@ -318,23 +340,30 @@ refresh = function(message)
     for i = count + 1, #tokens do tokens[i]:Hide(); tokens[i].row = nil end
     for slot, marker in ipairs(empty) do
         marker:SetShown(not filled[slot])
-        marker:SetAlpha(editing and 1 or .30)
+        marker:SetAlpha(editing and 1 or otherOpacity())
         marker.number:SetFont(font,math.floor((mini and 8 or 11) / frame:GetScale() + .5),"OUTLINE")
     end
     local allowed = editing
-    if not allowed and saveDialog:IsShown() then saveDialog:Hide() end
+    local canSave = mayEdit() and not InCombatLockdown() and not overCapacity and count > 0
+    if not canSave and saveDialog:IsShown() then saveDialog:Hide() end
+    local rowHeight = nameSize() + 9
+    if #entries ~= rosterCount or previousRowHeight ~= rowHeight then
+        rosterCount, previousRowHeight = #entries, rowHeight
+        if not resizing then layoutWindow() end
+    end
+    dimCheck:SetChecked(config().dimOthers ~= false)
     renderRoster(entries, editing)
     editButton:SetText(editMode and "Done Editing" or "Edit")
     editButton:SetEnabled(not not (edit and complete and not overCapacity and not InCombatLockdown()))
-    save:SetShown(not not edit)
+    save:SetShown(not not mayEdit())
     share:SetShown(not not edit)
     sync:SetShown(not not edit)
     sync:SetEnabled(not not allowed)
     load:SetEnabled(not (mayEdit() and InCombatLockdown()))
-    save:SetEnabled(not not allowed)
+    save:SetEnabled(not not canSave)
     share:SetEnabled(not not (allowed and channelReady))
     status:SetText(message or (not IsInRaid() and "Join a raid to assign the 20 Mythic spots."
-        or overCapacity and "Mythic board: reduce the raid to 20 players or fewer to assign spots."
+        or overCapacity and "Preview only: reduce the roster to 20 to edit."
         or not complete and count > 0 and "Showing the last readable raid roster."
         or not complete and "The raid roster is not available right now."
         or edit and ("%d/20 assigned%s"):format(count, activeName and ("  |  " .. activeName) or "")
@@ -373,10 +402,21 @@ local function storeLayout(name, spots, publisher)
     layouts[key] = {name=name, spots=M.Canonical(spots), author=publisher and publisher.name or nil}
     return true
 end
-local function capture()
+local function capture(forSave)
     local rows, leader, complete = roster()
     validateSession(leader)
-    if not mayModify() or not complete or #rows > M.Capacity or not leader or not canAssign(ownRow(rows)) then return end
+    local total = public(GetNumGroupMembers(),"number") or 0
+    if total > M.Capacity or #rows > M.Capacity or InCombatLockdown() then return end
+    if forSave then
+        if not mayEdit() or #rows == 0 then return end
+        local matches = false
+        for _, row in ipairs(rows) do if draft[row.guid] then matches = true; break end end
+        local layout = draft
+        if not matches and not preserveDraft then layout = M.SyncRoster(rows,draft) end
+        if not layout or not next(layout) then return end
+        return M.Canonical(layout), complete and canAssign(ownRow(rows))
+    end
+    if not mayModify() or not complete or not leader or not canAssign(ownRow(rows)) then return end
     return M.Canonical(draft)
 end
 local function sendLayout(layout, name)
@@ -417,7 +457,7 @@ local function sendLayout(layout, name)
     transmit(1)
 end
 local function saveLayout()
-    if not capture() then return end
+    if not capture(true) then return end
     layoutPicker:Hide()
     saveHint:SetText("Enter a name for these assignments.")
     layoutEdit:SetText("")
@@ -427,13 +467,14 @@ end
 local function commitSave()
     local name = M.LayoutName(layoutEdit:GetText())
     if not name then saveHint:SetText("Enter a layout name (1–48 bytes; no |)."); return end
-    local layout = capture()
+    local layout, canSend = capture(true)
     if not layout or not next(layout) then saveHint:SetText("There are no assignments to save."); return end
     if not storeLayout(name, layout) then saveHint:SetText("No room for another saved layout."); return end
     saveDialog:Hide()
     config().layout = M.Canonical(layout)
     activeName = name
-    sendLayout(layout, name)
+    if canSend then sendLayout(layout, name)
+    else refresh("Saved locally. The full raid roster is not ready to receive it.") end
 end
 local function shareLayout()
     local layout = capture()
@@ -449,14 +490,14 @@ local function syncRoster()
         if not draft[guid] or draft[guid].slot ~= spot.slot then moved[guid] = true end
     end
     for guid in pairs(draft) do if not result[guid] then moved[guid] = true end end
-    draft, draftInitialized = result,true
+    draft, draftInitialized, preserveDraft = result,true,true
     refresh(("%d new players placed in open spots."):format(added))
 end
 local function chooseLayout(key)
     local entry = bank()[key]
     if not entry then return end
     if mayEdit() and not InCombatLockdown() then
-        draft, moved, draftInitialized, activeName = M.Canonical(entry.spots),{},true,entry.name
+        draft, moved, draftInitialized, activeName, preserveDraft = M.Canonical(entry.spots),{},true,entry.name,true
     else
         viewerLayout = M.Canonical(entry.spots)
     end
@@ -516,16 +557,18 @@ layoutWindow = function()
         math.min(h - s * miniHeight / 2 - 5, h * (tonumber(db.y) or .5)))
     frame:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x / s, y / s)
     local mapTop = y + s * (miniHeight / 2 - 16)
-    local panelTop = math.min(h - 5, math.max(rosterAllowed and 373 or 197, mapTop))
-    local panelH = math.min(rosterAllowed and 688 or 185, panelTop - 5)
+    local rowsHigh = math.min(10,rosterCount) * (nameSize() + 9)
+    local desiredH = rosterAllowed and (279 + rowsHigh) or 214
+    local panelTop = math.min(h - 5, math.max(math.min(desiredH + 5,398), mapTop))
+    local panelH = math.min(desiredH, panelTop - 5)
     if layoutPicker then layoutPicker:SetHeight(math.min(247,panelH-12)) end
     panel:SetSize(panelWidth, panelH)
-    rosterScroll:SetSize(sw, math.max(40, panelH - 250))
+    rosterScroll:SetSize(sw, math.max(1, panelH - 279))
     panel:ClearAllPoints()
     panel:SetPoint("TOPLEFT", canvas, "TOPRIGHT", 0, panelTop - mapTop)
     local actual = math.floor(s * 100 + .5)
     load:ClearAllPoints()
-    load:SetPoint("TOPRIGHT",-10,rosterAllowed and -184 or -146)
+    load:SetPoint("TOPLEFT",10,rosterAllowed and -211 or -180)
     sizeText:SetText(actual < requested and ("%d%% (fit)"):format(actual) or ("%d%%"):format(requested))
 end
 local function stopMove()
@@ -702,13 +745,23 @@ local function createWindow()
     local nameSlider
     nameSlider, nameValue = makeSlider("Name size", "nameSize", -116, 11, 22, 1, 13, function() refresh() end)
     nameValue:SetText(tostring(nameSize()) .. " pt")
+    dimCheck = CreateFrame("CheckButton","NEToolsSszorakDimOthers",panel,"UICheckButtonTemplate")
+    dimCheck:SetPoint("TOPLEFT",7,-144)
+    dimCheck:SetSize(26,26)
+    local dimLabel = label(panel,"GameFontHighlightSmall","LEFT",dimCheck,"RIGHT",4,0,"Dim other players (30%)")
+    dimLabel:SetTextColor(.86,.94,.90)
+    dimCheck:SetScript("OnClick",function(self)
+        config().dimOthers = self:GetChecked() and true or false
+        refresh()
+    end)
     save = button(panel, "Save Layout", 10, 0, 104, saveLayout)
     save:ClearAllPoints()
-    save:SetPoint("TOPLEFT", 10, -154)
+    save:SetPoint("TOPLEFT", 10, -180)
     share = button(panel, "Share / Update", 0, 0, 104, shareLayout)
     share:ClearAllPoints()
-    share:SetPoint("TOPRIGHT", -10, -154)
-    sync = button(panel,"Sync Roster",10,-184,104,syncRoster)
+    share:SetPoint("TOPRIGHT", -10, -180)
+    sync = button(panel,"Sync Roster",10,-211,104,syncRoster)
+    sync:ClearAllPoints(); sync:SetPoint("TOPRIGHT",-10,-211)
     load = button(panel,"Load Layout",0,0,104,function()
         saveDialog:Hide()
         layoutPicker:Show()
@@ -756,7 +809,7 @@ local function createWindow()
     status:SetJustifyV("BOTTOM")
     status:SetHeight(24)
     rosterScroll = CreateFrame("ScrollFrame", nil, panel)
-    rosterScroll:SetPoint("TOPLEFT", 12, -219)
+    rosterScroll:SetPoint("TOPLEFT", 12, -246)
     rosterScroll:EnableMouseWheel(true)
     rosterContent = CreateFrame("Frame", nil, rosterScroll)
     rosterContent:SetSize(panelWidth - 24, 1)
@@ -793,7 +846,7 @@ function addon.SetSszorakEnabled(enabled)
     config().enabled = enabled == true
     if enabled then
         draft, moved = M.Canonical(incoming or config().layout), {}
-        draftInitialized, activeName = next(draft) ~= nil,nil
+        draftInitialized, activeName, preserveDraft = next(draft) ~= nil,nil,incoming ~= nil
         addon.OpenSszorakMap()
     elseif frame then frame:Hide() end
 end
@@ -852,7 +905,7 @@ events:SetScript("OnEvent", function(_, event, p, message, channel, sender)
             -- Untouched slot assignments come from their snapshot.
             local nextDraft = M.Canonical(incoming)
             M.PreserveAssignments(nextDraft, draft, moved)
-            draft, draftInitialized = nextDraft, true
+            draft, draftInitialized, preserveDraft = nextDraft,true,true
         end
         if addon.RefreshSszorakSettings then addon.RefreshSszorakSettings() end
         if not announced and not (frame and frame:IsShown()) then
