@@ -154,6 +154,10 @@ eq(#sent,0)
 eq(empty20:IsShown(),false)
 for i=21,3,-1 do rows[i]=nil end
 e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
+eq(empty20:IsShown(),false)
+local verify=find("Verify","Button")
+eq(verify.enabled,true)
+verify:Fire("OnClick")
 eq(empty20:IsShown(),true)
 edit:Fire("OnClick")
 local function rosterButton(guid)
@@ -235,6 +239,7 @@ eq(share:IsShown(),false)
 eq(toggle:IsShown(),true)
 eq(panel:IsShown(),false)
 assert(find("2/20 assigned  |  Your spot: 2","FontString"))
+eq(verify:IsShown(),false)
 eq(rosterButton(guidA).alpha,.70)
 eq(rosterButton(guidB).alpha,1)
 local function mapMarker(guid)
@@ -360,15 +365,40 @@ raid=false;e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
 _,shared=addon.SszorakStatus();eq(shared,true)
 
 
--- An editor loading a plan with one absent player sees the vacated spot empty.
+-- A saved plan retains absent names until the leader presses Verify.
 raid=true; self=guidA; rows[2]={"Player-1235-00000090","Replacement","HomeRealm","MAGE"}
 e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
 addon.SetSszorakEnabled(true)
 find("Load Layout","Button"):Fire("OnClick")
 find("First team  (Leader)","Button"):Fire("OnClick")
+eq(empty1:IsShown(),false)
+eq(mapMarker(guidB).row.name,"Member-HomeRealm")
+eq(mapMarker(guidB).dot.rgb[1],.3)
+eq(mapMarker(guidA).number.text,2)
+eq(rosterButton(rows[2][1]).number.text,"--")
+local packetsBeforeVerify = #sent
+local namedPlan = AutosplitCharDB.sszorak.layouts[guidA..":first team"]
+unavailable = rows[2][1]
+e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
+eq(verify.enabled,false)
+verify:Fire("OnClick")
+eq(empty1:IsShown(),false)
+unavailable = nil
+combat = true
+e:Fire("OnEvent","PLAYER_REGEN_DISABLED")
+eq(verify.enabled,false)
+verify:Fire("OnClick")
+eq(empty1:IsShown(),false)
+combat = false
+e:Fire("OnEvent","PLAYER_REGEN_ENABLED")
+eq(verify.enabled,true)
+verify:Fire("OnClick")
 eq(empty1:IsShown(),true)
 eq(mapMarker(guidA).number.text,2)
 eq(rosterButton(rows[2][1]).number.text,"--")
+eq(AutosplitCharDB.sszorak.layout[guidB],nil)
+assert(namedPlan.spots[guidB], "Verify must not rewrite the named save")
+eq(#sent,packetsBeforeVerify)
 edit:Fire("OnClick")
 find("Sync Roster","Button"):Fire("OnClick")
 eq(empty1:IsShown(),false)
@@ -379,13 +409,15 @@ NEToolsSszorakLayoutName:SetText("  ")
 NEToolsSszorakLayoutName:Fire("OnEnterPressed")
 eq(NEToolsSszorakSave:IsShown(),true)
 
--- A stale previous session must not strand a new raid leader with an empty map.
+-- A different raid session and an incomplete roster must not erase the current plan.
 raid=false; e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
-AutosplitCharDB.sszorak.layout={["Player-999-000005AA"]=addon.SszorakModel.DefaultSpot(9)}
+local beforeRaidChange = AutosplitCharDB.sszorak.layout
 raid=true; unavailable=rows[2][1]
 e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
 addon.SetSszorakEnabled(true)
 eq(mapMarker(guidA).alpha,1)
+eq(mapMarker(rows[2][1]).number.text,1)
+eq(AutosplitCharDB.sszorak.layout,beforeRaidChange)
 eq(share.enabled,false)
 local shortPanel = panel.h
 local beforeLocalSave=#sent
@@ -398,11 +430,11 @@ eq(find("Load Layout","Button").point[3],-219)
 unavailable=nil
 for i=3,20 do rows[i] = {("Player-1234-%08X"):format(i),"Player"..i,"HomeRealm","MAGE"} end
 e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
-eq(mapMarker(rows[20][1]).number.text,20)
+eq(rosterButton(rows[20][1]).number.text,"--")
 assert(panel.h > shortPanel,"Roster grows only when it needs rows")
 for i=20,3,-1 do rows[i]=nil end
 e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
-assert(panel.h < 400,"Roster footer follows the last row")
+assert(panel.h < 430,"Roster footer follows the last row")
 
 NEToolsSszorakSave:Hide()
 local layouts = AutosplitCharDB.sszorak.layouts
@@ -455,6 +487,20 @@ eq(#sent,packetCount)
 self = guidA
 e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
 NEToolsSszorakLoad:Hide()
+-- A verification that clears every assignment remains empty after a reload.
+local departed = "Player-999-000005AA"
+layouts["local:all departed"] = {name="All departed", spots={[departed]=addon.SszorakModel.DefaultSpot(1)}}
+find("Load Layout","Button"):Fire("OnClick")
+find("All departed","Button"):Fire("OnClick")
+eq(empty1:IsShown(),false)
+verify:Fire("OnClick")
+eq(empty1:IsShown(),true)
+eq(next(AutosplitCharDB.sszorak.layout),nil)
+e:Fire("OnEvent","PLAYER_LOGIN")
+e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
+eq(empty1:IsShown(),true)
+eq(next(AutosplitCharDB.sszorak.layout),nil)
+assert(layouts["local:all departed"].spots[departed])
 assert(not AutosplitCharDB.sszorak.dismissed)
 window:Hide()
 e:Fire("OnEvent","PLAYER_ENTERING_WORLD")
