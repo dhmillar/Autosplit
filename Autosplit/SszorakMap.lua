@@ -2,7 +2,8 @@ local _, addon = ...
 local M = addon.SszorakModel
 local prefix = "NET_SSZ1"
 local frame, canvas, slider, sizeText, status, unlock, save, share
-local header, panel, panelToggle, modeButton, rosterScroll, rosterContent, ghost, nameValue, refresh
+local header, panel, panelToggle, modeButton, rosterScroll, rosterContent, ghost, nameValue, refresh, layoutWindow
+local rosterAllowed
 local rosterRows, panelWidth, scrollOffset, resizing = {}, 236, 0, false
 local tokens, empty, draft, incoming = {}, {}, {}, nil
 local pending, moved, incomingAuthor = {}, {}, nil
@@ -20,7 +21,6 @@ local function config()
     return AutosplitCharDB.sszorak
 end
 local function isCompact() return config().compact ~= false end
-local function showPanel() return config().rosterOpen ~= false end
 local function notify(text)
     if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage("|cff65d6abNE Tools:|r " .. text) end
 end
@@ -72,6 +72,7 @@ local function mayEdit()
         (public(UnitIsGroupLeader("player"), "boolean") == true or
         (UnitIsGroupAssistant and public(UnitIsGroupAssistant("player"), "boolean") == true))
 end
+local function showPanel() return mayEdit() and config().rosterOpen ~= false end
 local function ownRow(rows)
     for _, row in ipairs(rows) do if row.own then return row end end
 end
@@ -254,6 +255,7 @@ refresh = function(message)
     if not frame or not frame:IsShown() then return end
     local rows, leader, complete = roster()
     validateSession(leader)
+    if rosterAllowed ~= not not mayEdit() then layoutWindow() end
     if activeDrag then stopDrag(activeDrag, false) end
     local total = public(GetNumGroupMembers(), "number") or 0
     local overCapacity = IsInRaid() and (total > M.Capacity or #rows > M.Capacity)
@@ -359,10 +361,11 @@ local function shareLayout()
     refresh("Sending layout to the raid…")
     transmit(1)
 end
-local function layoutWindow()
+layoutWindow = function()
     local db = config()
     local w, h = UIParent:GetSize()
     if w <= 0 or h <= 0 then return end
+    rosterAllowed = not not mayEdit()
     local requested, mini, shown = tonumber(db.size) or 90, isCompact(), showPanel()
     local minimapWidth = 174
     if Minimap and Minimap.GetWidth and Minimap.GetEffectiveScale then
@@ -376,14 +379,14 @@ local function layoutWindow()
     frame:SetScale(s)
     frame:SetHeight(miniHeight)
     header:SetScale(1 / s)
-    header:SetWidth(width * s - 4)
+    header:SetWidth(canvas:GetWidth() * s)
     panel:SetScale(1 / s)
-    local panelH = math.min(688, h - 16)
-    panel:SetSize(panelWidth, panelH)
     panel:SetShown(shown)
-    panelToggle:SetText(shown and "<" or ">")
+    panelToggle:SetShown(rosterAllowed)
+    local direction = shown and -1 or 1
+    panelToggle.upper:SetRotation(direction * -math.pi / 4)
+    panelToggle.lower:SetRotation(direction * math.pi / 4)
     local sw = math.max(108, panelWidth - 24)
-    rosterScroll:SetSize(sw, math.max(40, panelH - 220))
     status:SetWidth(panelWidth - 22)
     for _, control in ipairs({modeButton, unlock, save, share}) do control:SetWidth(math.floor((panelWidth - 29) / 2)) end
     modeButton:SetText(mini and "Expand" or "Compact")
@@ -393,10 +396,13 @@ local function layoutWindow()
     local y = math.max(s * miniHeight / 2 + 5,
         math.min(h - s * miniHeight / 2 - 5, h * (tonumber(db.y) or .5)))
     frame:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x / s, y / s)
-    local mapTop = y + s * miniHeight / 2
-    local panelTop = math.min(h - 5, math.max(panelH + 5, mapTop))
+    local mapTop = y + s * (miniHeight / 2 - 64)
+    local panelTop = math.min(h - 5, math.max(300, mapTop))
+    local panelH = math.min(688, panelTop - 5)
+    panel:SetSize(panelWidth, panelH)
+    rosterScroll:SetSize(sw, math.max(40, panelH - 220))
     panel:ClearAllPoints()
-    panel:SetPoint("TOPLEFT", frame, "TOPRIGHT", 5, panelTop - mapTop)
+    panel:SetPoint("TOPLEFT", canvas, "TOPRIGHT", 0, panelTop - mapTop)
     local actual = math.floor(s * 100 + .5)
     sizeText:SetText(mini and "Compact" or actual < requested and ("%d%% (fit)"):format(actual) or ("%d%%"):format(requested))
 end
@@ -456,7 +462,7 @@ local function createWindow()
     flame:SetSize(27, 28)
     flame:SetPoint("CENTER", canvas, "TOPLEFT", canvas:GetWidth() * (361.5/755), -canvas:GetHeight() * (28/540))
     header = CreateFrame("Frame", nil, frame)
-    header:SetPoint("TOP", frame, "TOP", 0, 0)
+    header:SetPoint("TOPRIGHT", canvas, "TOPRIGHT", 0, 0)
     header:SetHeight(22)
     header:SetFrameLevel(frame:GetFrameLevel() + 25)
     header:EnableMouse(true)
@@ -465,14 +471,25 @@ local function createWindow()
         if config().unlocked then moving = true; frame:StartMoving() end
     end)
     header:SetScript("OnDragStop", stopMove)
-    local close = CreateFrame("Button", nil, header, "UIPanelCloseButton")
-    close:SetPoint("TOPRIGHT", 4, 3)
-    close:SetSize(26, 26)
+    local close = CreateFrame("Button", "NEToolsSszorakClose", header, "UIPanelCloseButton")
+    close:SetPoint("TOPRIGHT", header, "TOPRIGHT", -2, -2)
+    close:SetSize(23, 23)
     close:SetScript("OnClick", function() frame:Hide() end)
-    panelToggle = CreateFrame("Button", nil, header, "UIPanelButtonTemplate")
-    panelToggle:SetPoint("RIGHT", close, "LEFT", 1, 0)
-    panelToggle:SetSize(22, 19)
+    panelToggle = CreateFrame("Button", "NEToolsSszorakRosterToggle", header)
+    panelToggle:SetPoint("CENTER", header, "TOPRIGHT", 0, -38)
+    panelToggle:SetSize(19, 25)
+    local dock = color(panelToggle, "BACKGROUND", .08,.19,.17,.98)
+    dock:SetAllPoints()
+    local line = color(panelToggle, "BORDER", .28,.49,.42,.95)
+    line:SetPoint("TOPLEFT", 1, -1); line:SetPoint("BOTTOMLEFT", 1, 1); line:SetWidth(1)
+    panelToggle.upper = color(panelToggle, "ARTWORK", .76,.89,.80,1)
+    panelToggle.lower = color(panelToggle, "ARTWORK", .76,.89,.80,1)
+    panelToggle.upper:SetSize(8, 2); panelToggle.upper:SetPoint("CENTER", 0, 2)
+    panelToggle.lower:SetSize(8, 2); panelToggle.lower:SetPoint("CENTER", 0, -2)
+    local hover = color(panelToggle, "HIGHLIGHT", .53,.78,.69,.19)
+    hover:SetAllPoints()
     panelToggle:SetScript("OnClick", function()
+        if not mayEdit() then return end
         config().rosterOpen = not showPanel()
         if activeDrag then stopDrag(activeDrag, false) end
         layoutWindow()

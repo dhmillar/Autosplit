@@ -97,7 +97,14 @@ eq(find("Share / Update","Button"):IsShown(),false)
 local mode = find("Expand","Button")
 local panel = NEToolsSszorakRoster
 eq(panel:IsShown(),true)
-local toggle = find("<","Button")
+local toggle = NEToolsSszorakRosterToggle
+eq(toggle:IsShown(),true)
+local close = NEToolsSszorakClose
+eq(close.point[1],"TOPRIGHT")
+eq(close.point[4],-2)
+eq(close.point[5],-2)
+eq(panel.point[3],"TOPRIGHT")
+eq(panel.point[4],0)
 toggle:Fire("OnClick"); eq(panel:IsShown(),false)
 toggle:Fire("OnClick"); eq(panel:IsShown(),true)
 mode:Fire("OnClick")
@@ -183,6 +190,8 @@ _,shared=addon.SszorakStatus();eq(shared,true)
 addon.OpenSszorakMap()
 eq(window:IsShown(),true)
 eq(share:IsShown(),false)
+eq(toggle:IsShown(),false)
+eq(panel:IsShown(),false)
 assert(find("2/20 assigned  |  Your spot: 2","FontString"))
 eq(rosterButton(guidA).alpha,.30)
 eq(rosterButton(guidB).alpha,1)
@@ -237,6 +246,8 @@ self=guidB
 assistant=nil
 e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
 eq(share:IsShown(),false)
+eq(toggle:IsShown(),false)
+eq(panel:IsShown(),false)
 start=#sent
 share:Fire("OnClick")
 eq(#sent,start)
