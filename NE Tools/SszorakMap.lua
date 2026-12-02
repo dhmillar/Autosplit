@@ -32,6 +32,11 @@ local function config()
     if type(AutosplitCharDB[dbKey]) ~= "table" then AutosplitCharDB[dbKey] = {} end
     return AutosplitCharDB[dbKey]
 end
+local function mapUnlocked()
+    local value = config().unlocked
+    if value == nil then return cfg.geometry == true end
+    return value == true
+end
 local function setGeometry(raw)
     if not cfg.geometry then return end
     geometry = M.Geometry(raw)
@@ -432,8 +437,16 @@ refresh = function(message)
     for i = count + 1, #tokens do tokens[i]:Hide(); tokens[i].row = nil end
     for slot, marker in ipairs(empty) do
         place(marker,circle(slot))
-        marker:SetShown(not geometryMode and not filled[slot])
-        marker:SetAlpha(editing and 1 or otherOpacity())
+        if cfg.geometry then
+            local diameter = (mini and 24 or 31) / frame:GetScale()
+            marker:SetSize(diameter, diameter)
+            marker.number:SetShown(not filled[slot])
+            marker:SetShown(not geometryMode)
+            marker:SetAlpha(1)
+        else
+            marker:SetShown(not geometryMode and not filled[slot])
+            marker:SetAlpha(editing and 1 or otherOpacity())
+        end
         marker.number:SetFont(font,math.floor((mini and 8 or 11) / frame:GetScale() + .5),"OUTLINE")
     end
     local allowed = editing and not geometryMode
@@ -722,7 +735,7 @@ layoutWindow = function()
     else unlock:SetPoint("TOPLEFT",10,-38) end
     frame:ClearAllPoints()
     local x = math.max(s * width / 2 + 5,
-        math.min(w - sideSpace - s * width / 2 - 5, w * (tonumber(db.x) or .5)))
+        math.min(w - (cfg.geometry and 0 or sideSpace) - s * width / 2 - 5, w * (tonumber(db.x) or .5)))
     local y = math.max(s * miniHeight / 2 + 5,
         math.min(h - s * miniHeight / 2 - 5, h * (tonumber(db.y) or .5)))
     frame:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x / s, y / s)
@@ -735,7 +748,11 @@ layoutWindow = function()
     panel:SetSize(panelWidth, panelH)
     rosterScroll:SetSize(sw, math.max(1, panelH - 317))
     panel:ClearAllPoints()
-    panel:SetPoint("TOPLEFT", canvas, "TOPRIGHT", 0, panelTop - mapTop)
+    if cfg.geometry and shown and w - x - M.CanvasWidth * s / 2 < panelWidth and x > w / 2 then
+        panel:SetPoint("TOPRIGHT", canvas, "TOPLEFT", 0, panelTop - mapTop)
+    else
+        panel:SetPoint("TOPLEFT", canvas, "TOPRIGHT", 0, panelTop - mapTop)
+    end
     local actual = math.floor(s * 100 + .5)
     load:ClearAllPoints()
     load:SetPoint("TOPLEFT",10,rosterAllowed and -219 or -188)
@@ -762,7 +779,7 @@ local function createCircleHandles()
             local disk=b:CreateTexture(nil,"ARTWORK")
             disk:SetAllPoints()
             disk:SetTexture("Interface\\AddOns\\Autosplit\\SszorakToken")
-            disk:SetVertexColor(.18,.51,.44,.96)
+            if slot <= 2 then disk:SetVertexColor(.67,.45,.04,1) else disk:SetVertexColor(.04,.37,.57,1) end
             local n=label(b,"GameFontNormal","CENTER",b,"CENTER",0,0,slot)
             n:SetTextColor(1,1,1)
             local function position()
@@ -883,6 +900,17 @@ end
 local function createCanvas()
     canvas = CreateFrame("Frame", nil, frame)
     canvas:SetPoint("TOPLEFT", 16, -16)
+    if cfg.geometry then
+        canvas:EnableMouse(true)
+        canvas:RegisterForDrag("LeftButton")
+        canvas:SetScript("OnDragStart",function()
+            if mapUnlocked() and not geometryMode and not activeDrag then
+                moving = true
+                frame:StartMoving()
+            end
+        end)
+        canvas:SetScript("OnDragStop",stopMove)
+    end
     canvas:SetSize(M.CanvasWidth, M.CanvasHeight)
     local art = canvas:CreateTexture(nil, "BACKGROUND")
     art:SetAllPoints()
@@ -896,9 +924,25 @@ local function createCanvas()
         local disk = marker:CreateTexture(nil, "BACKGROUND")
         disk:SetAllPoints()
         disk:SetTexture("Interface\\AddOns\\Autosplit\\SszorakToken")
-        disk:SetVertexColor(.09, .20, .19, .88)
+        if cfg.geometry then
+            marker:SetFrameLevel(canvas:GetFrameLevel() + 1)
+            local function disc(layer, inset, r, g, b, a)
+                local t = marker:CreateTexture(nil, layer)
+                t:SetPoint("TOPLEFT", inset, -inset)
+                t:SetPoint("BOTTOMRIGHT", -inset, inset)
+                t:SetTexture("Interface\\AddOns\\Autosplit\\SszorakToken")
+                t:SetVertexColor(r,g,b,a)
+            end
+            disk:SetVertexColor(.035, .055, .045, 1)
+            if slot <= 2 then disc("BORDER",2,1,.84,.19,1)
+            else disc("BORDER",2,.30,.84,1,1) end
+            disc("ARTWORK",6,.055,.095,.075,.95)
+        else
+            disk:SetVertexColor(.09, .20, .19, .88)
+        end
         local n = label(marker, "GameFontHighlightSmall", "CENTER", marker, "CENTER", 0, 0, slot)
-        n:SetTextColor(.55, .74, .69)
+        if cfg.geometry then n:SetTextColor(1,.99,.94)
+        else n:SetTextColor(.55, .74, .69) end
         marker.number = n
         empty[slot] = marker
     end
@@ -915,6 +959,28 @@ local function createCanvas()
     local flameX,flameY = M.CanvasPoint(1000*361.5/755,1000*28/540)
     flame:SetPoint("CENTER", canvas, "TOPLEFT", flameX, -flameY)
     end
+end
+local function installHeaderDrag()
+    header:RegisterForDrag("LeftButton")
+    header:SetScript("OnDragStart", function()
+        if mapUnlocked() and not geometryDrag then moving = true; frame:StartMoving() end
+    end)
+    header:SetScript("OnDragStop", stopMove)
+    if cfg.geometry then
+        header.moveHint = label(header,"GameFontHighlightSmall","LEFT",header,"LEFT",6,0,
+            mapUnlocked() and "Drag map" or "Map locked")
+        header.moveHint:SetTextColor(1,.95,.76)
+    end
+end
+local function installUnlockButton()
+    unlock = button(panel, "", 0, 0, 104, function()
+        config().unlocked = not mapUnlocked()
+        unlock:SetText(mapUnlocked() and "Lock" or "Unlock")
+        if cfg.geometry and header.moveHint then header.moveHint:SetText(mapUnlocked() and "Drag map" or "Map locked") end
+    end)
+    unlock:ClearAllPoints()
+    unlock:SetPoint("TOPRIGHT", -10, -38)
+    unlock:SetText(mapUnlocked() and "Lock" or "Unlock")
 end
 local function createWindow()
     if frame then return end
@@ -938,11 +1004,7 @@ local function createWindow()
     header:SetHeight(22)
     header:SetFrameLevel(frame:GetFrameLevel() + 25)
     header:EnableMouse(true)
-    header:RegisterForDrag("LeftButton")
-    header:SetScript("OnDragStart", function()
-        if config().unlocked then moving = true; frame:StartMoving() end
-    end)
-    header:SetScript("OnDragStop", stopMove)
+    installHeaderDrag()
     local close = CreateFrame("Button", frameKey.."Close", header, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", header, "TOPRIGHT", -2, -2)
     close:SetSize(23, 23)
@@ -1001,13 +1063,7 @@ local function createWindow()
     end)
     editButton:ClearAllPoints()
     editButton:SetPoint("TOPLEFT",10,-38)
-    unlock = button(panel, "", 0, 0, 104, function()
-        config().unlocked = not config().unlocked
-        unlock:SetText(config().unlocked and "Lock" or "Unlock")
-    end)
-    unlock:ClearAllPoints()
-    unlock:SetPoint("TOPRIGHT", -10, -38)
-    unlock:SetText(config().unlocked and "Lock" or "Unlock")
+    installUnlockButton()
     local function makeSlider(caption, key, y, low, high, step, value, callback)
         label(panel, "GameFontHighlightSmall", "TOPLEFT", panel, "TOPLEFT", 12, y, caption)
         local valueText = label(panel, "GameFontHighlightSmall", "TOPRIGHT", panel, "TOPRIGHT", -12, y, "")

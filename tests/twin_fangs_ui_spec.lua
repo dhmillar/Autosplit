@@ -28,6 +28,8 @@ function Frame:GetTop() return 800 end
 function Frame:SetScale(s) self.scale = s end
 function Frame:GetScale() return self.scale end
 function Frame:SetAlpha(a) self.alpha = a end
+function Frame:StartMoving() self.moving=true end
+function Frame:StopMovingOrSizing() self.moving=false end
 function Frame:SetFont(_,size) self.fontSize = size end
 function Frame:SetVerticalScroll(v) self.scroll = v end
 function Frame:SetScrollChild(c) self.child=c end
@@ -127,9 +129,34 @@ for _,f in ipairs(frames) do
     if f.kind=="Frame" and f.parent==twin and f.w==638 and f.h==513 then canvas=f end
 end
 assert(canvas,"full screenshot aspect")
+local function markers()
+    local out={}
+    for _,f in ipairs(frames) do
+        if f.kind=="Frame" and f.parent==canvas and f:IsVisible() and rawget(f,"number") then
+            out[#out+1]=f
+        end
+    end
+    return out
+end
+eq(#markers(),5,"five visible empty circles")
+for i,marker in ipairs(markers()) do
+    eq(marker.alpha,1); assert(marker.w*twin:GetScale()>=24)
+    local rgb
+    for _,f in ipairs(frames) do
+        local col=rawget(f,"rgb")
+        if f.kind=="Texture" and f.parent==marker and col and math.max(unpack(col))==1 then rgb=col end
+    end
+    assert(rgb and (i<=2 and rgb[1]==1 or i>2 and rgb[3]==1))
+end
+canvas:Fire("OnDragStart");eq(twin.moving,true)
+canvas:Fire("OnDragStop");eq(twin.moving,false);assert(db.x and db.y)
+assert(action("Lock")):Fire("OnClick")
+canvas:Fire("OnDragStart");eq(twin.moving,false)
+assert(action("Unlock")):Fire("OnClick")
 local start=db.geometry[1]
 eq(start.x,508);eq(start.y,569)
 circles:Fire("OnClick")
+canvas:Fire("OnDragStart");eq(twin.moving,false)
 local handles={}
 for _,f in ipairs(frames) do
     if f.kind=="Button" and f.parent==canvas and f.scripts.OnDragStart and f:IsVisible() then handles[#handles+1]=f end
@@ -168,6 +195,11 @@ assert(action("Sync Roster")):Fire("OnClick")
 assert(db.layout[savedGuid],"Sync may not delete an absent assignment")
 local count=0;for _ in pairs(db.layout) do count=count+1 end
 eq(count,5)
+db.dimPercent=100
+e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
+eq(#markers(),5,"dimming players must not hide any circle")
+for _,marker in ipairs(markers()) do eq(marker.alpha,1) end
+db.dimPercent=30
 local function flush()
     while #timers>0 do table.remove(timers,1)() end
 end
