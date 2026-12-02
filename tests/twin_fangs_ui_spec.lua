@@ -87,6 +87,8 @@ function GetRaidRosterInfo(i)
 end
 local cursorX, cursorY = 568, 511
 function GetCursorPosition() return cursorX, cursorY end
+local shift=false
+function IsShiftKeyDown() return shift end
 local function eq(a,b) if a~=b then error(tostring(a).." ~= "..tostring(b),2) end end
 local function find(text, kind)
     for _, f in ipairs(frames) do if f.kind == kind and (not text or text==f.text) then return f end end
@@ -274,6 +276,18 @@ eq(db.geometry[1].x,628);eq(db.geometry[1].y,488)
 unavailable=nil
 assistant=guidB;e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
 assert(action("Edit Circles").enabled,"assistants have the same layout permissions")
+local p5x,p5y=db.geometry[5].x,db.geometry[5].y
+handles[5]:Fire("OnDragStart");handles[5]:Fire("OnDragStop")
+eq(db.geometry[5].x,p5x);eq(db.geometry[5].y,p5y)
+shift=true;e:Fire("OnEvent","MODIFIER_STATE_CHANGED","LSHIFT",1)
+assert(handles[5]:IsVisible() and not (action("Done Circles")))
+handles[5]:Fire("OnDragStart")
+cursorX,cursorY=100+638*.23,800-513*.77
+shift=false;e:Fire("OnEvent","MODIFIER_STATE_CHANGED","LSHIFT",0)
+assert(handles[5]:IsVisible(),"hold an active quick drag when Shift is released")
+handles[5]:Fire("OnUpdate");handles[5]:Fire("OnDragStop")
+eq(db.geometry[5].x,230);eq(db.geometry[5].y,770)
+assert(not handles[5]:IsVisible())
 local prior=#sent
 unavailable=rows[3][1]
 e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
@@ -283,5 +297,23 @@ shareButton:Fire("OnClick")
 flush()
 unavailable=nil
 assert(#sent>prior and sent[prior+1][1]=="NET_TF1")
+local received,named,identities,geometry,pending,complete
+for i=prior+1,#sent do
+    pending,received,named,identities,geometry=M.Receive(pending,sent[i][2],10)
+    if received then complete=received end
+end
+assert(complete and complete[savedGuid] and complete[savedGuid].slot==1)
+eq(identities[savedGuid].name,"Player20-HomeRealm")
+eq(identities[savedGuid].class,"MAGE")
+for i=1,5 do eq(geometry[i].x,db.geometry[i].x);eq(geometry[i].y,db.geometry[i].y) end
+local actual={}
+for i=prior+1,#sent do actual[#actual+1]=sent[i][2] end
+self=guidA
+e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
+db.geometry[5].x=111
+deliver("NET_TF1","Member-HomeRealm",actual)
+eq(db.geometry[5].x,230);eq(db.geometry[5].y,770)
+eq(db.layoutMembers[savedGuid].name,"Player20-HomeRealm")
+eq(db.layout[savedGuid].slot,1)
 assert(AutosplitCharDB.sszorak.enabled~=true and not NEToolsSszorakWindow)
 print("Twin Fangs: actual five-circle editor, full-raid assign, circle scaling, no sync, save/load/delete and view-mode sharing passed")

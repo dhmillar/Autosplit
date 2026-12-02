@@ -181,6 +181,10 @@ end
 local function twinCanShare(total)
     return mayEdit() and not InCombatLockdown() and not geometryDrag and total <= limit
 end
+local function quickCircleMove()
+    return cfg.geometry and not activeDrag and not moving and mayEdit() and
+        not InCombatLockdown() and IsShiftKeyDown and IsShiftKeyDown()
+end
 local function showPanel()
     if mayEdit() then return config().rosterOpen ~= false end
     return config().viewOptions == true
@@ -447,7 +451,7 @@ refresh = function(message)
             b.name:SetText(M.MapLabel(shortName(row), s))
             b:SetAlpha((editing or row.own) and 1 or otherOpacity())
             place(b, spot)
-            b:SetShown(not geometryMode)
+            b:SetShown(not geometryMode and (not geometryDrag or geometryDrag~=handles[spot.slot]))
         elseif edit and not overCapacity then
             entries[#entries+1] = {row=row,spot={slot=M.Capacity+index}}
         end
@@ -459,7 +463,7 @@ refresh = function(message)
             local diameter = circleDiameter()
             marker:SetSize(diameter, diameter)
             marker.number:SetShown(not filled[slot])
-            marker:SetShown(not geometryMode)
+            marker:SetShown(not geometryMode and (not geometryDrag or geometryDrag~=handles[slot]))
             marker:SetAlpha(1)
         else
             marker:SetShown(not geometryMode and not filled[slot])
@@ -472,11 +476,15 @@ refresh = function(message)
         geometryButton:SetShown(not not mayEdit())
         geometryButton:SetEnabled(not not (mayEdit() and complete and not InCombatLockdown()))
         geometryButton:SetText(geometryMode and "Done Circles" or "Edit Circles")
+        local quick = quickCircleMove()
         for slot,handle in ipairs(handles) do
             local diameter = circleDiameter()
             handle:SetSize(diameter,diameter)
             if handle~=geometryDrag then place(handle,circle(slot)) end
-            handle:SetShown(not not geometryMode)
+            local dragging = geometryDrag==handle
+            handle.disk:SetShown(not not (geometryMode or dragging))
+            handle.number:SetShown(not not (geometryMode or dragging))
+            handle:SetShown(not not (geometryMode or dragging or quick))
         end
     end
     local canSave = mayEdit() and not InCombatLockdown() and not overCapacity and (count > 0 or cfg.geometry)
@@ -819,8 +827,9 @@ local function createCircleHandles()
                     y=clamp((top-y/scale)*1000/M.CanvasHeight,55,945)}
             end
             b:SetScript("OnDragStart",function(self)
-                if not geometryMode or not mayEdit() or InCombatLockdown() then return end
+                if not (geometryMode or quickCircleMove()) or not mayEdit() or InCombatLockdown() then return end
                 geometryDrag=self
+                refresh()
                 self:SetScript("OnUpdate",function()
                     if geometryDrag==self and not InCombatLockdown() then
                         local p=position()
@@ -832,7 +841,7 @@ local function createCircleHandles()
                 self:SetScript("OnUpdate",nil)
                 if geometryDrag~=self then return end
                 geometryDrag=nil
-                if not geometryMode or not mayEdit() or InCombatLockdown() then refresh(); return end
+                if not mayEdit() or InCombatLockdown() then refresh(); return end
                 local rows,_,complete=roster()
                 local p=complete and #rows<=limit and canAssign(ownRow(rows)) and position()
                 if p then
@@ -847,6 +856,7 @@ local function createCircleHandles()
                 self:SetScript("OnUpdate",nil)
                 if geometryDrag==self then geometryDrag=nil end
             end)
+            b.disk,b.number=disk,n
             handles[slot]=b
             b:Hide()
         end
@@ -1239,6 +1249,7 @@ local events = CreateFrame("Frame")
 for _, event in ipairs({"PLAYER_LOGIN", "GROUP_ROSTER_UPDATE", "PLAYER_ENTERING_WORLD",
     "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED",
     "CHAT_MSG_ADDON"}) do events:RegisterEvent(event) end
+if cfg.geometry then events:RegisterEvent("MODIFIER_STATE_CHANGED") end
 events:SetScript("OnEvent", function(_, event, p, message, channel, sender)
     if event == "PLAYER_LOGIN" then
         local db = config()
@@ -1307,6 +1318,8 @@ events:SetScript("OnEvent", function(_, event, p, message, channel, sender)
         end
         announced = true
         refresh(mayEdit() and ("Layout updated by " .. incomingAuthor .. ". Your unsent moves are kept.") or nil)
+    elseif event == "MODIFIER_STATE_CHANGED" then
+        if (p == "LSHIFT" or p == "RSHIFT") and frame and frame:IsShown() and not activeDrag then refresh() end
     elseif event == "UI_SCALE_CHANGED" or event == "DISPLAY_SIZE_CHANGED" then
         if frame and frame:IsShown() and not resizing then layoutWindow(); refresh() end
     else

@@ -29,4 +29,4 @@ Arena and boss artwork: World of Warcraft (Blizzard Entertainment). The arena im
 
 ## Twin Fangs Map
 
-Open **Raid Tools → Twin Fangs Map** or type /ne twinfangs. Leaders and assistants can drag raid members onto five numbered circles under Edit. Edit Circles moves the circles themselves; finish before assigning players or sharing. Saved layouts and raid sharing include the circle positions. Share / Update works outside Edit mode for raid leaders and assistants. Circle Scale adjusts only the local preview; assignments are placed manually and are never cleared by roster changes. Twin Fangs layouts and sharing are separate from Sszorak.
+Open **Raid Tools → Twin Fangs Map** or type /ne twinfangs. Leaders and assistants can drag raid members onto five numbered circles under Edit. Use Edit Circles or hold Shift while dragging a circle to move the spot itself. Saved layouts and raid sharing include the circle positions. Share / Update works outside Edit mode for raid leaders and assistants. Circle Scale adjusts only the local preview; assignments are placed manually and are never cleared by roster changes. Twin Fangs layouts and sharing are separate from Sszorak.
