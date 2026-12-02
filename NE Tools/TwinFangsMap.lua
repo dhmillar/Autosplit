@@ -52,23 +52,23 @@ end
 
 local function newCCFilter()
     local eligible,answered={},{}
-    local nonce,queried
+    local nonce,queried,observedNonce,observedAt
     local serial=0
     local F={}
     function F.Reset()
         eligible,answered={},{}
-        nonce,queried=nil,nil
+        nonce,queried,observedNonce,observedAt=nil,nil,nil,nil
     end
     local function confirmed(row)
         if row.own then return knowsAreaCC() end
         local record=eligible[row.guid]
         if record and GetTime()-record.at<=70 then return record.ok end
     end
-    function F.Allows(row)
+    function F.Allows(row,includePossible)
         if row.absent then return false end
         local known=confirmed(row)
         if known~=nil then return known end
-        return classAbility(row)~=nil or not row.class
+        return includePossible==true and (classAbility(row)~=nil or not row.class)
     end
     function F.Explain(row)
         if row.absent then return end
@@ -87,12 +87,16 @@ local function newCCFilter()
         queried=now
         send("Q:"..nonce)
     end
-    function F.Incoming(message,row,canAsk,wants,send)
+    function F.Incoming(message,row,canAsk,send)
         local kind,tag,flag=message:match("^([QC]):(%d+):?(%d?)$")
         if not kind then return false end
         if not row or row.own or #tag~=9 then return true end
         local now=GetTime()
-        if kind=="Q" and flag=="" and canAsk and not InCombatLockdown() then
+        if kind=="Q" and flag=="" and canAsk then
+            -- Read-only viewers can use replies to an authenticated raid
+            -- officer's query. They still do not send their own queries.
+            observedNonce,observedAt=tag,now
+            if InCombatLockdown() then return true end
             local prior=answered[row.guid]
             if prior and (prior.tag==tag or now-prior.at<2) then return true end
             answered[row.guid]={tag=tag,at=now}
@@ -100,7 +104,8 @@ local function newCCFilter()
             -- 1 is backward-compatible positive proof. 2 means a negative
             -- from the updated ability table. Old 0 meant an incomplete scan.
             if known~=nil then send("C:"..tag..":"..(known and "1" or "2")) end
-        elseif kind=="C" and wants and tag==nonce and queried and now-queried<=20
+        elseif kind=="C" and ((tag==nonce and queried and now-queried<=20)
+            or (tag==observedNonce and observedAt and now-observedAt<=20))
             and (flag=="1" or flag=="2") then
             eligible[row.guid]={ok=flag=="1",at=now}
             return true,true
