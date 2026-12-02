@@ -260,14 +260,21 @@ local function RefreshGeneral()
     if minimapButton then minimapButton:SetShown(visible) end
 end
 local function RefreshRaidTools()
-    if not window.sszorakEnabled or not Autosplit.SszorakStatus then return end
-    local enabled, shared = Autosplit.SszorakStatus()
-    window.sszorakEnabled:SetChecked(enabled)
-    window.sszorakOpen:SetEnabled(enabled or shared)
+    if window.sszorakEnabled and Autosplit.SszorakStatus then
+        local enabled, shared = Autosplit.SszorakStatus()
+        window.sszorakEnabled:SetChecked(enabled)
+        window.sszorakOpen:SetEnabled(enabled or shared)
+    end
+    if window.twinFangsEnabled and Autosplit.TwinFangsStatus then
+        local enabled, shared = Autosplit.TwinFangsStatus()
+        window.twinFangsEnabled:SetChecked(enabled)
+        window.twinFangsOpen:SetEnabled(enabled or shared)
+    end
 end
 function Autosplit.RefreshSszorakSettings()
     if window and window:IsShown() and window.section == "raid" then RefreshRaidTools() end
 end
+Autosplit.RefreshTwinFangsSettings = Autosplit.RefreshSszorakSettings
 local function RefreshSection()
     if window.section == "general" then RefreshGeneral()
     elseif window.section == "raid" then RefreshRaidTools()
@@ -362,6 +369,27 @@ local function CreateWindow()
             RefreshRaidTools()
         end)
         window.sszorakOpen = Button(mapCard,"Open Map",242,-133,118,Autosplit.OpenSszorakMap)
+    end
+
+    local twinCard=CreateFrame("Frame",nil,tools,"BackdropTemplate")
+    twinCard:SetPoint("TOPLEFT",18,-272); twinCard:SetPoint("TOPRIGHT",-18,-272); twinCard:SetHeight(182)
+    Surface(twinCard,.11,.091,.063)
+    Font(Text(twinCard,"GameFontNormalLarge",15,-13,415,"Twin Fangs Map"),18,.97,.86,.65)
+    Font(Text(twinCard,"GameFontHighlightSmall",15,-44,644,"Five-circle raid assignment map"),13,.82,.70,.49)
+    Font(Text(twinCard,"GameFontHighlightSmall",15,-68,655,
+        "Raid leaders and assistants can assign players, move the circles, and share the layout."),13,.78,.72,.61)
+    Font(Text(twinCard,"GameFontHighlightSmall",15,-100,655,
+        "Use /ne twinfangs to open the map directly."),13,.78,.72,.61)
+    if Autosplit.TwinFangsStatus then
+        local check=CreateFrame("CheckButton",nil,twinCard,"UICheckButtonTemplate")
+        check:SetPoint("TOPLEFT",10,-132); check:SetSize(29,29)
+        window.twinFangsEnabled=check
+        Font(Text(twinCard,"GameFontHighlight",44,-140,200,"Enable Twin Fangs Map"),14,.93,.87,.76)
+        check:SetScript("OnClick",function(self)
+            Autosplit.SetTwinFangsEnabled(self:GetChecked())
+            RefreshRaidTools()
+        end)
+        window.twinFangsOpen=Button(twinCard,"Open Map",242,-133,118,Autosplit.OpenTwinFangsMap)
     end
 
     Font(Text(panel,"GameFontNormalLarge",18,-12,415,"Autosplit"),20,.98,.88,.70)

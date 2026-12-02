@@ -318,5 +318,9 @@ SlashCmdList.AUTOSPLIT = function(command)
         Autosplit.OpenSszorakMap()
         return
     end
+    if command:lower():match("^%s*twin%s*fangs%s*$") and Autosplit.OpenTwinFangsMap then
+        Autosplit.OpenTwinFangsMap()
+        return
+    end
     if Autosplit.ToggleWindow then Autosplit.ToggleWindow() end
 end

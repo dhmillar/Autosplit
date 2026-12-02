@@ -26,3 +26,7 @@ Use **Share / Update** before the pull to save and send the complete layout to t
 The borderless map opens at 60% with 13 pt names by default. At smaller sizes the map uses abbreviated labels. Raid leaders and assistants use **Edit** in the right panel; **Done Editing** returns to view mode. Use the gear in the top-right of the map for personal sizing controls. Only raid leaders and assistants see the roster and assignment controls. **Map size** ranges from 35% to 130% and applies after releasing the slider and **Name size** adjusts the names independently. Use **Unlock** to drag the title bar and **Lock** to keep it in place. Mode, size and placement are saved per character. Everyone needs 1.2.7 or later to receive assistant-published updates.
 
 Arena and boss artwork: World of Warcraft (Blizzard Entertainment). The arena image is aligned to the raid leader's reference. Clean arena source: [Sidestreet Sloots](https://www.sidestreetsloots.com/raid-guides/venomous-abyss/sszorak), which credits Blizzard game assets via Raidstrats.
+
+## Twin Fangs Map
+
+Open **Raid Tools → Twin Fangs Map** or type /ne twinfangs. Leaders and assistants can drag raid members onto five numbered circles under Edit. Edit Circles moves the circles themselves; finish before assigning players or sharing. Saved layouts and raid sharing include the circle positions. Sync Roster fills empty circles without clearing existing assignments. Twin Fangs layouts and sharing are separate from Sszorak.

@@ -1,6 +1,14 @@
 local _, addon = ...
-local M = addon.SszorakModel
-local prefix = "NET_SSZ1"
+function addon.NewEncounterMap(cfg)
+cfg = cfg or {}
+local M = cfg.model or addon.SszorakModel
+local prefix = cfg.prefix or "NET_SSZ1"
+local dbKey, mapName, command = cfg.dbKey or "sszorak", cfg.name or "Sszorak Map", cfg.command or "sszorak"
+local frameKey, eventKey = cfg.frameKey or "NEToolsSszorak", cfg.eventKey or "SSZORAK"
+local storageKey = cfg.storageKey or "Sszorak"
+local limit = cfg.rosterLimit or M.Capacity
+local geometry, geometryMode, geometryButton, geometryDrag
+local handles, geometryTouched = {}, false
 local frame, canvas, slider, sizeText, status, unlock, save, share
 local header, panel, panelToggle, editButton, rosterScroll, rosterContent, ghost, nameValue, refresh, layoutWindow
 local rosterAllowed, panelTitle, sync, verify, load, saveDialog, layoutEdit, saveHint
@@ -21,8 +29,16 @@ local function public(v, kind)
 end
 local function config()
     if type(AutosplitCharDB) ~= "table" then AutosplitCharDB = {} end
-    if type(AutosplitCharDB.sszorak) ~= "table" then AutosplitCharDB.sszorak = {} end
-    return AutosplitCharDB.sszorak
+    if type(AutosplitCharDB[dbKey]) ~= "table" then AutosplitCharDB[dbKey] = {} end
+    return AutosplitCharDB[dbKey]
+end
+local function setGeometry(raw)
+    if not cfg.geometry then return end
+    geometry = M.Geometry(raw)
+    config().geometry = geometry
+end
+local function circle(slot)
+    return geometry and geometry[slot] or M.DefaultSpot(slot)
 end
 local function memberIdentity(entry)
     if type(entry) ~= "table" then return end
@@ -206,7 +222,7 @@ local function dragText()
     ghost:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", x / s + 10, y / s + 9)
 end
 local function beginDrag(source)
-    if not mayModify() or not source.row or source.row.absent then return end
+    if geometryMode or not mayModify() or not source.row or source.row.absent then return end
     activeDrag = source
     GameTooltip:Hide()
     ghost.title:SetText(shortName(source.row))
@@ -228,7 +244,7 @@ local function stopDrag(source, finish)
     -- Hit test against fixed circle centers. Empty space never changes an assignment.
     local closest, best
     for slot = 1, M.Capacity do
-        local p = M.DefaultSpot(slot)
+        local p = circle(slot)
         local cx,cy = M.CanvasPoint(p.x,p.y)
         local dx, dy = x - cx, y - cy
         local d = dx * dx + dy * dy
@@ -237,7 +253,7 @@ local function stopDrag(source, finish)
     if not closest then return end
     local rows, leader, complete = roster()
     validateSession(leader)
-    if not complete or #rows > M.Capacity or not canAssign(ownRow(rows)) then return end
+    if not complete or #rows > limit or not canAssign(ownRow(rows)) then return end
     local guid = source.row.guid
     local present
     for _, row in ipairs(rows) do if row.guid == guid then present = true; break end end
@@ -344,10 +360,10 @@ refresh = function(message)
     if rosterAllowed ~= not not mayEdit() then layoutWindow() end
     if activeDrag then stopDrag(activeDrag, false) end
     local total = public(GetNumGroupMembers(), "number") or 0
-    local overCapacity = IsInRaid() and (total > M.Capacity or #rows > M.Capacity)
+    local overCapacity = IsInRaid() and (total > limit or #rows > limit)
     local edit = (mayEdit() or (InCombatLockdown() and config().enabled)) and canAssign(ownRow(rows))
     local provisional
-    if (edit or mayEdit()) and not draftInitialized and #rows > 0 then
+    if not cfg.geometry and (edit or mayEdit()) and not draftInitialized and #rows > 0 then
         if complete and not overCapacity then
             setDraft((M.SyncRoster(rows,{})))
         else
@@ -356,7 +372,7 @@ refresh = function(message)
             provisional = M.SyncRoster(first,{})
         end
     end
-    if not edit or overCapacity then editMode = false end
+    if not edit or overCapacity then editMode,geometryMode,geometryDrag = false,false,nil end
     local editing = edit and mayModify() and complete and not overCapacity
     local layout = provisional or (draftInitialized and draft)
     local members = rememberMembers(rows)
@@ -379,7 +395,7 @@ refresh = function(message)
     for index, row in ipairs(displayRows) do
         local spot = layout and layout[row.guid]
         if spot then
-            spot = M.DefaultSpot(spot.slot)
+            spot = circle(spot.slot)
             filled[spot.slot] = true
             entries[#entries + 1] = {row = row, spot = spot}
             count = count + 1
@@ -408,19 +424,29 @@ refresh = function(message)
             b.name:SetText(M.MapLabel(shortName(row), s))
             b:SetAlpha((editing or row.own) and 1 or otherOpacity())
             place(b, spot)
-            b:Show()
+            b:SetShown(not geometryMode)
         elseif edit and not overCapacity then
             entries[#entries+1] = {row=row,spot={slot=M.Capacity+index}}
         end
     end
     for i = count + 1, #tokens do tokens[i]:Hide(); tokens[i].row = nil end
     for slot, marker in ipairs(empty) do
-        marker:SetShown(not filled[slot])
+        place(marker,circle(slot))
+        marker:SetShown(not geometryMode and not filled[slot])
         marker:SetAlpha(editing and 1 or otherOpacity())
         marker.number:SetFont(font,math.floor((mini and 8 or 11) / frame:GetScale() + .5),"OUTLINE")
     end
-    local allowed = editing
-    local canSave = mayEdit() and not InCombatLockdown() and not overCapacity and count > 0
+    local allowed = editing and not geometryMode
+    if geometryButton then
+        geometryButton:SetShown(not not mayEdit())
+        geometryButton:SetEnabled(not not (mayEdit() and complete and not InCombatLockdown()))
+        geometryButton:SetText(geometryMode and "Done Circles" or "Edit Circles")
+        for slot,handle in ipairs(handles) do
+            if handle~=geometryDrag then place(handle,circle(slot)) end
+            handle:SetShown(not not geometryMode)
+        end
+    end
+    local canSave = mayEdit() and not InCombatLockdown() and not overCapacity and (count > 0 or cfg.geometry)
     if not canSave and saveDialog:IsShown() then saveDialog:Hide() end
     local rowHeight = nameSize() + 9
     if #entries ~= rosterCount or previousRowHeight ~= rowHeight then
@@ -434,17 +460,19 @@ refresh = function(message)
     share:SetShown(not not edit)
     sync:SetShown(not not edit)
     sync:SetEnabled(not not allowed)
-    verify:SetShown(not not mayEdit())
-    verify:SetEnabled(not not (mayEdit() and complete and not overCapacity and not InCombatLockdown() and next(draft)))
+    if verify then
+        verify:SetShown(not not mayEdit())
+        verify:SetEnabled(not not (mayEdit() and complete and not overCapacity and not InCombatLockdown() and next(draft)))
+    end
     load:SetEnabled(not (mayEdit() and InCombatLockdown()))
     save:SetEnabled(not not canSave)
     share:SetEnabled(not not (allowed and channelReady))
-    status:SetText(message or (not IsInRaid() and not layout and "Join a raid to assign the 20 Mythic spots."
-        or overCapacity and "Preview only: reduce the roster to 20 to edit."
+    status:SetText(message or (not IsInRaid() and not layout and ("Join a raid to assign the %d spots."):format(M.Capacity)
+        or overCapacity and ("Preview only: reduce the roster to %d to edit."):format(limit)
         or not complete and IsInRaid() and count > 0 and "Showing the current assignments; live roster is unavailable."
         or not complete and IsInRaid() and "The raid roster is not available right now."
-        or edit and ("%d/20 assigned%s"):format(count, activeName and ("  |  " .. activeName) or "")
-        or layout and ("%d/20 assigned  |  %s"):format(count, own and ("Your spot: " .. own) or "No spot assigned to you")
+        or edit and ("%d/%d assigned%s"):format(count,M.Capacity, activeName and ("  |  " .. activeName) or "")
+        or layout and ("%d/%d assigned  |  %s"):format(count,M.Capacity, own and ("Your spot: " .. own) or "No spot assigned to you")
         or "Waiting for your raid leader or an assistant to share a layout."))
 end
 local function bank()
@@ -455,7 +483,7 @@ end
 local function bankEntries()
     local entries = {}
     for key, entry in pairs(bank()) do
-        if type(entry) == "table" and M.LayoutName(entry.name) and next(M.Canonical(entry.spots)) then
+        if type(entry) == "table" and M.LayoutName(entry.name) and (cfg.geometry or next(M.Canonical(entry.spots))) then
             entries[#entries+1] = {key=key, entry=entry}
         end
     end
@@ -466,9 +494,9 @@ local function bankEntries()
     end)
     return entries
 end
-local function storeLayout(name, spots, publisher, identities)
+local function storeLayout(name, spots, publisher, identities, layoutGeometry)
     name = M.LayoutName(name)
-    if not name or not next(spots) then return end
+    if not name or (not cfg.geometry and not next(spots)) then return end
     local key = (publisher and publisher.guid or "local") .. ":" .. name:lower()
     local layouts = bank()
     if not layouts[key] then
@@ -478,21 +506,21 @@ local function storeLayout(name, spots, publisher, identities)
     end
     local canonical = M.Canonical(spots)
     layouts[key] = {name=name, spots=canonical, author=publisher and publisher.name or nil,
-        members=snapshotMembers(canonical,identities,true)}
+        members=snapshotMembers(canonical,identities,true), geometry=M.Geometry(layoutGeometry or geometry)}
     return true
 end
 local function capture(forSave)
     local rows, leader, complete = roster()
     validateSession(leader)
     local total = public(GetNumGroupMembers(),"number") or 0
-    if total > M.Capacity or #rows > M.Capacity or InCombatLockdown() then return end
+    if total > limit or #rows > limit or InCombatLockdown() then return end
     if forSave then
         if not mayEdit() or #rows == 0 then return end
-        local layout = draftInitialized and draft or M.SyncRoster(rows,{})
-        if not layout or not next(layout) then return end
+        local layout = (cfg.geometry or draftInitialized) and draft or M.SyncRoster(rows,{})
+        if not layout or (not cfg.geometry and not next(layout)) then return end
         return M.Canonical(layout), complete and canAssign(ownRow(rows))
     end
-    if not mayModify() or not complete or not leader or not canAssign(ownRow(rows)) then return end
+    if geometryMode or not mayModify() or not complete or not leader or not canAssign(ownRow(rows)) then return end
     return M.Canonical(draft)
 end
 local function sendLayout(layout, name)
@@ -501,7 +529,8 @@ local function sendLayout(layout, name)
         return
     end
     serial = serial % 2147483646 + 1
-    local packets = M.Encode(layout, serial, name, snapshotMembers(layout,draftMembers,true))
+    local publishedGeometry=geometry
+    local packets = M.Encode(layout, serial, name, snapshotMembers(layout,draftMembers,true),publishedGeometry)
     if not packets then refresh("No assignments to share."); return end
     generation = generation + 1
     local ticket, partyCategory = generation, LE_PARTY_CATEGORY_INSTANCE
@@ -521,6 +550,7 @@ local function sendLayout(layout, name)
         if i < #packets then C_Timer.After(.23, function() transmit(i + 1) end)
         else
             if not name then
+                if geometry == publishedGeometry then geometryTouched = false end
                 for guid in pairs(moved) do
                     local spot, published = draft[guid],layout[guid]
                     if (not spot and not published) or (spot and published and spot.slot == published.slot) then moved[guid] = nil end
@@ -544,7 +574,7 @@ local function commitSave()
     local name = M.LayoutName(layoutEdit:GetText())
     if not name then saveHint:SetText("Enter a layout name (1–48 bytes; no |)."); return end
     local layout, canSend = capture(true)
-    if not layout or not next(layout) then saveHint:SetText("There are no assignments to save."); return end
+    if not layout or (not cfg.geometry and not next(layout)) then saveHint:SetText("There are no assignments to save."); return end
     rememberMembers(roster())
     if not storeLayout(name, layout, nil, draftMembers) then saveHint:SetText("No room for another saved layout."); return end
     saveDialog:Hide()
@@ -574,7 +604,7 @@ local function verifyRoster()
     if not mayEdit() or InCombatLockdown() then return end
     local rows, _, complete = roster()
     local total = public(GetNumGroupMembers(),"number") or 0
-    if not complete or total > M.Capacity or not canAssign(ownRow(rows)) then
+    if not complete or total > limit or not canAssign(ownRow(rows)) then
         refresh("Could not verify a complete 20-player-or-smaller roster. No changes made.")
         return
     end
@@ -596,12 +626,14 @@ local function chooseLayout(key)
     rememberMembers(roster())
     setDraft(entry.spots, type(entry.members) == "table" and entry.members or {})
     entry.members = snapshotMembers(draft,draftMembers,false)
+    setGeometry(entry.geometry)
+    geometryTouched = cfg.geometry and true or false
     moved, activeName = {},entry.name
     layoutPicker:Hide()
     refresh("Loaded " .. entry.name .. ".")
 end
 local refreshPicker
-local deletePopup = "NETOOLS_SSZORAK_DELETE_LAYOUT"
+local deletePopup = "NETOOLS_"..eventKey.."_DELETE_LAYOUT"
 StaticPopupDialogs[deletePopup] = {
     text = [[Delete "%s" from your saved layouts? This does not change the map or other players' copies.]],
     button1 = DELETE or "Delete",
@@ -683,7 +715,7 @@ layoutWindow = function()
     status:SetShown(rosterAllowed)
     local sw = math.max(108, panelWidth - 24)
     status:SetWidth(panelWidth - 22)
-    for _, control in ipairs({editButton, unlock, save, share, sync, load, verify}) do control:SetWidth(math.floor((panelWidth - 29) / 2)) end
+    for _, control in ipairs({editButton, unlock, save, share, sync, load, verify or geometryButton}) do control:SetWidth(math.floor((panelWidth - 29) / 2)) end
     editButton:SetShown(rosterAllowed)
     unlock:ClearAllPoints()
     if rosterAllowed then unlock:SetPoint("TOPRIGHT",-10,-38)
@@ -721,28 +753,141 @@ local function stopMove()
         layoutWindow()
     end
 end
-local function createWindow()
-    if frame then return end
-    frame = CreateFrame("Frame", "NEToolsSszorakWindow", UIParent)
-    frame:Hide()
-    frame:SetSize(width, height)
-    frame:SetFrameStrata("HIGH")
-    frame:SetClampedToScreen(true)
-    frame:SetMovable(true)
-    frame:EnableMouse(true)
-    frame:SetScript("OnHide", function()
-        resizing, editMode = false,false
-        if saveDialog then saveDialog:Hide() end
-        if layoutPicker then layoutPicker:Hide() end
-        if activeDrag then stopDrag(activeDrag, false) end
-        stopMove()
+local function createCircleHandles()
+        for slot=1,M.Capacity do
+            local b=CreateFrame("Button",nil,canvas)
+            b:SetSize(37,35)
+            b:SetFrameLevel(canvas:GetFrameLevel()+10)
+            b:RegisterForDrag("LeftButton")
+            local disk=b:CreateTexture(nil,"ARTWORK")
+            disk:SetAllPoints()
+            disk:SetTexture("Interface\\AddOns\\Autosplit\\SszorakToken")
+            disk:SetVertexColor(.18,.51,.44,.96)
+            local n=label(b,"GameFontNormal","CENTER",b,"CENTER",0,0,slot)
+            n:SetTextColor(1,1,1)
+            local function position()
+                local left,top,scale=canvas:GetLeft(),canvas:GetTop(),canvas:GetEffectiveScale()
+                if not left or not top or not scale or scale<=0 then return end
+                local x,y=GetCursorPosition()
+                local function clamp(v,a,z) return math.floor(math.max(a,math.min(z,v))+.5) end
+                return {slot=slot,x=clamp((x/scale-left)*1000/M.CanvasWidth,50,950),
+                    y=clamp((top-y/scale)*1000/M.CanvasHeight,55,945)}
+            end
+            b:SetScript("OnDragStart",function(self)
+                if not geometryMode or not mayEdit() or InCombatLockdown() then return end
+                geometryDrag=self
+                self:SetScript("OnUpdate",function()
+                    if geometryDrag==self and not InCombatLockdown() then
+                        local p=position()
+                        if p then place(self,p) end
+                    end
+                end)
+            end)
+            b:SetScript("OnDragStop",function(self)
+                self:SetScript("OnUpdate",nil)
+                if geometryDrag~=self then return end
+                geometryDrag=nil
+                if not geometryMode or not mayEdit() or InCombatLockdown() then refresh(); return end
+                local rows,_,complete=roster()
+                local p=complete and #rows<=limit and canAssign(ownRow(rows)) and position()
+                if p then
+                    local nextGeometry=M.Geometry(geometry)
+                    nextGeometry[slot]=p
+                    setGeometry(nextGeometry)
+                    geometryTouched=true
+                end
+                refresh()
+            end)
+            b:SetScript("OnHide",function(self)
+                self:SetScript("OnUpdate",nil)
+                if geometryDrag==self then geometryDrag=nil end
+            end)
+            handles[slot]=b
+            b:Hide()
+        end
+end
+local function toggleGeometry()
+            if not mayEdit() or InCombatLockdown() then return end
+            local rows,_,complete=roster()
+            if not complete or #rows>limit or not canAssign(ownRow(rows)) then return end
+            if activeDrag then stopDrag(activeDrag,false) end
+            geometryMode,editMode,geometryDrag=not geometryMode,false,nil
+            refresh(geometryMode and "Drag the five circles to align them." or "Circle positions saved on this character.")
+end
+local function createLayoutDialogs()
+    local function dialog(name,title,height)
+        local d = CreateFrame("Frame",name,panel)
+        d:SetPoint("TOPLEFT",6,-6); d:SetPoint("TOPRIGHT",-6,-6)
+        d:SetHeight(height)
+        d:SetFrameLevel(panel:GetFrameLevel()+16)
+        d:EnableMouse(true)
+        local fill = color(d,"BACKGROUND",.045,.095,.084,1)
+        fill:SetAllPoints()
+        label(d,"GameFontNormalLarge","TOPLEFT",d,"TOPLEFT",12,-10,title)
+        local close=button(d,"X",0,0,26,function() d:Hide() end)
+        close:ClearAllPoints(); close:SetPoint("TOPRIGHT",-6,-5)
+        d:Hide()
+        return d
+    end
+    saveDialog = CreateFrame("Frame",frameKey.."Save",UIParent)
+    saveDialog:SetAllPoints(UIParent)
+    saveDialog:SetFrameStrata("FULLSCREEN_DIALOG")
+    saveDialog:EnableMouse(true)
+    local veil = color(saveDialog,"BACKGROUND",.015,.025,.021,.66)
+    veil:SetAllPoints()
+    local card = CreateFrame("Frame",nil,saveDialog,"BackdropTemplate")
+    card:SetSize(366,191)
+    card:SetPoint("CENTER")
+    local white = "Interface\\Buttons\\WHITE8X8"
+    card:SetBackdrop({bgFile=white,edgeFile=white,edgeSize=1})
+    card:SetBackdropColor(.058,.099,.087,1)
+    card:SetBackdropBorderColor(.40,.56,.46,1)
+    local saveTitle = label(card,"GameFontNormalLarge","TOPLEFT",card,"TOPLEFT",18,-16,"Save Layout")
+    saveTitle:SetTextColor(.95,.90,.75)
+    local nameLabel = label(card,"GameFontHighlight","TOPLEFT",card,"TOPLEFT",19,-50,"Layout name")
+    nameLabel:SetTextColor(.86,.94,.90)
+    layoutEdit = CreateFrame("EditBox",frameKey.."LayoutName",card,"BackdropTemplate")
+    layoutEdit:SetPoint("TOPLEFT",18,-69); layoutEdit:SetPoint("TOPRIGHT",-18,-69)
+    layoutEdit:SetHeight(33); layoutEdit:SetAutoFocus(false); layoutEdit:SetMaxLetters(48)
+    layoutEdit:SetFontObject(GameFontHighlight)
+    layoutEdit:SetTextInsets(9,9,0,0)
+    layoutEdit:SetBackdrop({bgFile=white,edgeFile=white,edgeSize=1})
+    layoutEdit:SetBackdropColor(.022,.048,.042,1)
+    layoutEdit:SetBackdropBorderColor(.49,.70,.59,1)
+    layoutEdit:SetScript("OnEnterPressed",commitSave)
+    layoutEdit:SetScript("OnEscapePressed",function() saveDialog:Hide() end)
+    saveHint = label(card,"GameFontHighlightSmall","TOPLEFT",card,"TOPLEFT",18,-112,"")
+    saveHint:SetWidth(329); saveHint:SetJustifyH("LEFT")
+    saveDialog:SetScript("OnHide",function() layoutEdit:ClearFocus() end)
+    button(card,"Save Named Layout",18,-148,150,commitSave)
+    button(card,"Cancel",178,-148,89,function() saveDialog:Hide() end)
+    saveDialog:Hide()
+    layoutPicker = dialog(frameKey.."Load","Saved Layouts",247)
+    layoutPicker:SetScript("OnHide",function() StaticPopup_Hide(deletePopup) end)
+    pickerHint = label(layoutPicker,"GameFontHighlightSmall","TOPLEFT",layoutPicker,"TOPLEFT",12,-44,"No saved layouts yet.")
+    pickerScroll = CreateFrame("ScrollFrame",nil,layoutPicker)
+    pickerScroll:SetPoint("TOPLEFT",10,-39)
+    pickerScroll:SetPoint("BOTTOMRIGHT",-10,9)
+    pickerScroll:EnableMouseWheel(true)
+    local pickerBody = CreateFrame("Frame",nil,pickerScroll)
+    pickerBody:SetSize(198,1)
+    pickerScroll:SetScrollChild(pickerBody)
+    pickerScroll:SetScript("OnSizeChanged",function()
+        if layoutPicker:IsVisible() then refreshPicker() end
     end)
+    pickerScroll:SetScript("OnMouseWheel",function(self,delta)
+        local max = math.max(0,pickerBody:GetHeight()-self:GetHeight())
+        self:SetVerticalScroll(math.max(0,math.min(max,self:GetVerticalScroll()-delta*54)))
+    end)
+end
+local function createCanvas()
     canvas = CreateFrame("Frame", nil, frame)
     canvas:SetPoint("TOPLEFT", 16, -16)
     canvas:SetSize(M.CanvasWidth, M.CanvasHeight)
     local art = canvas:CreateTexture(nil, "BACKGROUND")
     art:SetAllPoints()
-    art:SetTexture("Interface\\AddOns\\Autosplit\\SszorakArena")
+    art:SetTexture("Interface\\AddOns\\Autosplit\\"..(cfg.art or "SszorakArena"))
+    if cfg.texCoord then art:SetTexCoord(unpack(cfg.texCoord)) end
     for slot = 1, M.Capacity do
         local marker = CreateFrame("Frame", nil, canvas)
         marker:SetSize(37, 35)
@@ -757,6 +902,8 @@ local function createWindow()
         marker.number = n
         empty[slot] = marker
     end
+    if cfg.geometry then createCircleHandles() end
+    if not cfg.geometry then
     local boss = canvas:CreateTexture(nil, "ARTWORK")
     boss:SetTexture("Interface\\AddOns\\Autosplit\\SszorakBoss")
     boss:SetSize(71, 84)
@@ -767,6 +914,25 @@ local function createWindow()
     flame:SetSize(27, 28)
     local flameX,flameY = M.CanvasPoint(1000*361.5/755,1000*28/540)
     flame:SetPoint("CENTER", canvas, "TOPLEFT", flameX, -flameY)
+    end
+end
+local function createWindow()
+    if frame then return end
+    frame = CreateFrame("Frame", frameKey.."Window", UIParent)
+    frame:Hide()
+    frame:SetSize(width, height)
+    frame:SetFrameStrata("HIGH")
+    frame:SetClampedToScreen(true)
+    frame:SetMovable(true)
+    frame:EnableMouse(true)
+    frame:SetScript("OnHide", function()
+        resizing, editMode,geometryMode,geometryDrag = false,false,false,nil
+        if saveDialog then saveDialog:Hide() end
+        if layoutPicker then layoutPicker:Hide() end
+        if activeDrag then stopDrag(activeDrag, false) end
+        stopMove()
+    end)
+    createCanvas()
     header = CreateFrame("Frame", nil, frame)
     header:SetPoint("TOPRIGHT", canvas, "TOPRIGHT", 0, 0)
     header:SetHeight(22)
@@ -777,14 +943,14 @@ local function createWindow()
         if config().unlocked then moving = true; frame:StartMoving() end
     end)
     header:SetScript("OnDragStop", stopMove)
-    local close = CreateFrame("Button", "NEToolsSszorakClose", header, "UIPanelCloseButton")
+    local close = CreateFrame("Button", frameKey.."Close", header, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", header, "TOPRIGHT", -2, -2)
     close:SetSize(23, 23)
     close:SetScript("OnClick", function()
         config().dismissed = true
         frame:Hide()
     end)
-    panelToggle = CreateFrame("Button", "NEToolsSszorakRosterToggle", header)
+    panelToggle = CreateFrame("Button", frameKey.."RosterToggle", header)
     panelToggle:SetPoint("RIGHT", close, "LEFT", -2, 0)
     panelToggle:SetSize(22,22)
     local dock = color(panelToggle,"BACKGROUND",.055,.115,.104,.94)
@@ -815,7 +981,7 @@ local function createWindow()
     end)
     panelToggle:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
-    panel = CreateFrame("Frame", "NEToolsSszorakRoster", frame)
+    panel = CreateFrame("Frame", frameKey.."Roster", frame)
     panel:SetFrameLevel(frame:GetFrameLevel() + 20)
     panel:EnableMouse(true)
     local fill = color(panel, "BACKGROUND", .055,.105,.096,.98)
@@ -826,8 +992,9 @@ local function createWindow()
     editButton = button(panel,"Edit",10,0,104,function()
         if not mayEdit() or InCombatLockdown() then return end
         local rows,_,complete = roster()
-        if not complete or #rows > M.Capacity or not canAssign(ownRow(rows)) then return end
+        if not complete or #rows > limit or not canAssign(ownRow(rows)) then return end
         if activeDrag then stopDrag(activeDrag,false) end
+        if geometryMode then geometryMode,geometryDrag=false,nil end
         editMode = not editMode
         if not editMode then saveDialog:Hide() end
         refresh()
@@ -905,6 +1072,11 @@ local function createWindow()
         refreshPicker()
         pickerScroll:SetVerticalScroll(0)
     end)
+    if cfg.geometry then
+        geometryButton=button(panel,"Edit Circles",10,-249,104,toggleGeometry)
+        geometryButton:ClearAllPoints()
+        geometryButton:SetPoint("TOPRIGHT",-10,-249)
+    else
     verify = button(panel,"Verify",10,-249,104,verifyRoster)
     verify:ClearAllPoints()
     verify:SetPoint("TOPRIGHT",-10,-249)
@@ -915,70 +1087,8 @@ local function createWindow()
         GameTooltip:Show()
     end)
     verify:SetScript("OnLeave",function() GameTooltip:Hide() end)
-    local function dialog(name,title,height)
-        local d = CreateFrame("Frame",name,panel)
-        d:SetPoint("TOPLEFT",6,-6); d:SetPoint("TOPRIGHT",-6,-6)
-        d:SetHeight(height)
-        d:SetFrameLevel(panel:GetFrameLevel()+16)
-        d:EnableMouse(true)
-        local fill = color(d,"BACKGROUND",.045,.095,.084,1)
-        fill:SetAllPoints()
-        label(d,"GameFontNormalLarge","TOPLEFT",d,"TOPLEFT",12,-10,title)
-        local close=button(d,"X",0,0,26,function() d:Hide() end)
-        close:ClearAllPoints(); close:SetPoint("TOPRIGHT",-6,-5)
-        d:Hide()
-        return d
     end
-    saveDialog = CreateFrame("Frame","NEToolsSszorakSave",UIParent)
-    saveDialog:SetAllPoints(UIParent)
-    saveDialog:SetFrameStrata("FULLSCREEN_DIALOG")
-    saveDialog:EnableMouse(true)
-    local veil = color(saveDialog,"BACKGROUND",.015,.025,.021,.66)
-    veil:SetAllPoints()
-    local card = CreateFrame("Frame",nil,saveDialog,"BackdropTemplate")
-    card:SetSize(366,191)
-    card:SetPoint("CENTER")
-    local white = "Interface\\Buttons\\WHITE8X8"
-    card:SetBackdrop({bgFile=white,edgeFile=white,edgeSize=1})
-    card:SetBackdropColor(.058,.099,.087,1)
-    card:SetBackdropBorderColor(.40,.56,.46,1)
-    local saveTitle = label(card,"GameFontNormalLarge","TOPLEFT",card,"TOPLEFT",18,-16,"Save Layout")
-    saveTitle:SetTextColor(.95,.90,.75)
-    local nameLabel = label(card,"GameFontHighlight","TOPLEFT",card,"TOPLEFT",19,-50,"Layout name")
-    nameLabel:SetTextColor(.86,.94,.90)
-    layoutEdit = CreateFrame("EditBox","NEToolsSszorakLayoutName",card,"BackdropTemplate")
-    layoutEdit:SetPoint("TOPLEFT",18,-69); layoutEdit:SetPoint("TOPRIGHT",-18,-69)
-    layoutEdit:SetHeight(33); layoutEdit:SetAutoFocus(false); layoutEdit:SetMaxLetters(48)
-    layoutEdit:SetFontObject(GameFontHighlight)
-    layoutEdit:SetTextInsets(9,9,0,0)
-    layoutEdit:SetBackdrop({bgFile=white,edgeFile=white,edgeSize=1})
-    layoutEdit:SetBackdropColor(.022,.048,.042,1)
-    layoutEdit:SetBackdropBorderColor(.49,.70,.59,1)
-    layoutEdit:SetScript("OnEnterPressed",commitSave)
-    layoutEdit:SetScript("OnEscapePressed",function() saveDialog:Hide() end)
-    saveHint = label(card,"GameFontHighlightSmall","TOPLEFT",card,"TOPLEFT",18,-112,"")
-    saveHint:SetWidth(329); saveHint:SetJustifyH("LEFT")
-    saveDialog:SetScript("OnHide",function() layoutEdit:ClearFocus() end)
-    button(card,"Save Named Layout",18,-148,150,commitSave)
-    button(card,"Cancel",178,-148,89,function() saveDialog:Hide() end)
-    saveDialog:Hide()
-    layoutPicker = dialog("NEToolsSszorakLoad","Saved Layouts",247)
-    layoutPicker:SetScript("OnHide",function() StaticPopup_Hide(deletePopup) end)
-    pickerHint = label(layoutPicker,"GameFontHighlightSmall","TOPLEFT",layoutPicker,"TOPLEFT",12,-44,"No saved layouts yet.")
-    pickerScroll = CreateFrame("ScrollFrame",nil,layoutPicker)
-    pickerScroll:SetPoint("TOPLEFT",10,-39)
-    pickerScroll:SetPoint("BOTTOMRIGHT",-10,9)
-    pickerScroll:EnableMouseWheel(true)
-    local pickerBody = CreateFrame("Frame",nil,pickerScroll)
-    pickerBody:SetSize(198,1)
-    pickerScroll:SetScrollChild(pickerBody)
-    pickerScroll:SetScript("OnSizeChanged",function()
-        if layoutPicker:IsVisible() then refreshPicker() end
-    end)
-    pickerScroll:SetScript("OnMouseWheel",function(self,delta)
-        local max = math.max(0,pickerBody:GetHeight()-self:GetHeight())
-        self:SetVerticalScroll(math.max(0,math.min(max,self:GetVerticalScroll()-delta*54)))
-    end)
+    createLayoutDialogs()
     status = label(panel, "GameFontHighlightSmall", "BOTTOMLEFT", panel, "BOTTOMLEFT", 11, 8)
     status:SetJustifyH("LEFT")
     status:SetJustifyV("BOTTOM")
@@ -1003,9 +1113,9 @@ local function createWindow()
     ghost:Hide()
     layoutWindow()
 end
-function addon.OpenSszorakMap()
+addon["Open"..storageKey.."Map"] = function()
     if not config().enabled and not incoming and not next(bank()) then
-        notify("Enable Sszorak Map in NE Tools → Raid Tools.")
+        notify("Enable " .. mapName .. " in NE Tools > Raid Tools.")
         return
     end
     local _, leader = roster()
@@ -1018,19 +1128,19 @@ function addon.OpenSszorakMap()
     layoutWindow()
     refresh()
 end
-function addon.SetSszorakEnabled(enabled)
+addon["Set"..storageKey.."Enabled"] = function(enabled)
     config().enabled = enabled == true
     if enabled then
-        addon.OpenSszorakMap()
+        addon["Open"..storageKey.."Map"]()
     elseif frame then frame:Hide() end
 end
-function addon.SszorakStatus()
+addon[storageKey.."Status"] = function()
     return config().enabled == true, (incoming ~= nil and IsInRaid()) or next(bank()) ~= nil
 end
 local function ensureEnabledVisible()
     local db = config()
     if db.enabled and not db.dismissed and not (frame and frame:IsShown()) then
-        addon.OpenSszorakMap()
+        addon["Open"..storageKey.."Map"]()
     end
 end
 local events = CreateFrame("Frame")
@@ -1043,6 +1153,7 @@ events:SetScript("OnEvent", function(_, event, p, message, channel, sender)
         if db.compact and db.size == nil then db.size = 35 end
         db.compact = nil
         draft = M.Canonical(config().layout)
+        setGeometry(db.geometry)
         draftInitialized = type(db.layout) == "table"
         draftMembers = snapshotMembers(draft,type(db.layoutMembers) == "table" and db.layoutMembers or nil,true)
         if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix and C_ChatInfo.SendAddonMessage then
@@ -1060,7 +1171,7 @@ events:SetScript("OnEvent", function(_, event, p, message, channel, sender)
         if not sender or not message then return end
         local rows, leader, complete = roster()
         validateSession(leader)
-        if not complete or #rows > M.Capacity or not leader then return end
+        if not complete or #rows > limit or not leader then return end
         local publisher, senderKey = nil, normalized(sender)
         for _, row in ipairs(rows) do
             if canAssign(row) and not row.own and normalized(row.name) == senderKey then
@@ -1069,17 +1180,18 @@ events:SetScript("OnEvent", function(_, event, p, message, channel, sender)
             end
         end
         if not publisher then return end
-        local received, named, identities
-        pending[publisher.guid], received, named, identities = M.Receive(pending[publisher.guid], message, GetTime())
+        local received, named, identities, incomingGeometry
+        pending[publisher.guid], received, named, identities, incomingGeometry = M.Receive(pending[publisher.guid], message, GetTime())
         if not received then return end
         rememberMembers(rows)
         if named then
-            if storeLayout(named, received, publisher, identities) then
+            if storeLayout(named, received, publisher, identities,incomingGeometry) then
                 if layoutPicker and layoutPicker:IsShown() then refreshPicker() end
-                if addon.RefreshSszorakSettings then addon.RefreshSszorakSettings() end
+                if addon["Refresh"..storageKey.."Settings"] then addon["Refresh"..storageKey.."Settings"]() end
             end
             return
         end
+        if cfg.geometry and (not mayEdit() or not geometryTouched) then setGeometry(incomingGeometry) end
         incoming, incomingAuthor = received, publisher.name:gsub("%-.*$", "")
         if activeDrag then stopDrag(activeDrag, false) end
         if mayEdit() and canAssign(ownRow(rows)) then
@@ -1097,15 +1209,16 @@ events:SetScript("OnEvent", function(_, event, p, message, channel, sender)
             moved = {}
         end
         activeName = nil
-        if addon.RefreshSszorakSettings then addon.RefreshSszorakSettings() end
+        if addon["Refresh"..storageKey.."Settings"] then addon["Refresh"..storageKey.."Settings"]() end
         if not announced and not (frame and frame:IsShown()) then
-            notify("A raid leader or assistant shared the Sszorak Map. Type /ne sszorak to view it.")
+            notify("A raid leader or assistant shared the " .. mapName .. ". Type /ne " .. command .. " to view it.")
         end
         announced = true
         refresh(mayEdit() and ("Layout updated by " .. incomingAuthor .. ". Your unsent moves are kept.") or nil)
     elseif event == "UI_SCALE_CHANGED" or event == "DISPLAY_SIZE_CHANGED" then
         if frame and frame:IsShown() and not resizing then layoutWindow(); refresh() end
     else
+        if event == "PLAYER_REGEN_DISABLED" then geometryMode,geometryDrag=false,nil end
         if event == "GROUP_ROSTER_UPDATE" or event == "PLAYER_ENTERING_WORLD" then
             local rows, leader, complete = roster()
             validateSession(leader)
@@ -1119,3 +1232,6 @@ events:SetScript("OnEvent", function(_, event, p, message, channel, sender)
         refresh()
     end
 end)
+
+end
+addon.NewEncounterMap()

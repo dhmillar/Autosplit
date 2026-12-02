@@ -1,10 +1,10 @@
 local _, addon = ...
+local function createModel(cfg)
 local M = {}
-addon.SszorakModel = M
-M.Capacity = 20
+M.Capacity = cfg and #cfg.starts or 20
 
 -- Normalized to the arena, not to a screen or live unit position.
-local starts = {
+local starts = cfg and cfg.starts or {
     {35.4,83.5},{52.8,83.1},{43.8,94.3},{26.4,94.1},{62.7,94.1},
     {44.0,53.9},{31.0,65.0},{55.9,65.0},{29.4,45.4},{58.0,45.6},
     {17.7,58.9},{69.4,58.7},{19.1,78.7},{68.9,77.6},{43.8,36.3},
@@ -75,7 +75,19 @@ function M.Member(name, class)
     class = type(class) == "string" and #class <= 16 and class:match("^[A-Z]+$") and class or nil
     return {name=name, class=class}
 end
-function M.Encode(layout, serial, name, members)
+function M.Geometry(raw, strict)
+    if not cfg then return end
+    local clean = {}
+    for slot = 1, M.Capacity do
+        local p = type(raw) == "table" and raw[slot]
+        if type(p) == "table" and integer(p.x, 50, 950) and integer(p.y, 55, 945) then
+            clean[slot] = {slot=slot, x=p.x, y=p.y}
+        elseif strict then return
+        else clean[slot] = M.DefaultSpot(slot) end
+    end
+    return clean
+end
+function M.Encode(layout, serial, name, members, geometry)
     if name and not M.LayoutName(name) then return end
     if not integer(serial, 1, 2147483647) then return end
     local rows, taken = {}, {}
@@ -84,7 +96,7 @@ function M.Encode(layout, serial, name, members)
         taken[spot.slot] = true
         rows[#rows + 1] = ("%s,%d,%d,%d"):format(key, spot.slot, spot.x, spot.y)
     end
-    if #rows == 0 or #rows > M.Capacity then return end
+    if (#rows == 0 and not cfg) or #rows > M.Capacity then return end
     table.sort(rows)
     local header = ("%d:"):format(serial)
     local packets = {name and ("S:" .. header .. #rows .. ":" .. M.LayoutName(name)) or ("B:" .. header .. #rows)}
@@ -97,7 +109,7 @@ function M.Encode(layout, serial, name, members)
         end
         chunk = chunk .. (#chunk == prefix and "" or ";") .. row
     end
-    packets[#packets + 1] = chunk
+    if #rows > 0 then packets[#packets + 1] = chunk end
     local identities = {}
     for key in pairs(layout) do
         local identity = members and members[key]
@@ -115,12 +127,18 @@ function M.Encode(layout, serial, name, members)
         chunk = chunk .. (chunk == identHeader and "" or ";") .. row
     end
     if chunk ~= identHeader then packets[#packets+1] = chunk end
+    if cfg then
+        local points = M.Geometry(geometry)
+        local fields = {}
+        for slot, p in ipairs(points) do fields[slot] = ("%d,%d"):format(p.x,p.y) end
+        packets[#packets+1] = "G:" .. header .. table.concat(fields,";")
+    end
     packets[#packets + 1] = "E:" .. header
     return packets
 end
 function M.Receive(state, message, now)
     if type(message) ~= "string" or #message > 244 then return state end
-    local kind, serial, payload = message:match("^([BSDIE]):(%d+):(.*)$")
+    local kind, serial, payload = message:match("^([BSDIEG]):(%d+):(.*)$")
     serial = tonumber(serial)
     if not integer(serial, 1, 2147483647) then return state end
     if kind == "B" or kind == "S" then
@@ -132,15 +150,29 @@ function M.Receive(state, message, now)
         else
             total = payload:match("^%d+$") and tonumber(payload)
         end
-        if integer(total, 1, M.Capacity) then
+        if integer(total, cfg and 0 or 1, M.Capacity) then
             return {serial = serial, total = total, expires = now + 12, layout = {}, slots = {}, count = 0, name = name, members = {}}
         end
         return state
     end
     if not state or state.expires < now or state.serial ~= serial then return state end
     if kind == "E" then
-        if payload == "" and state.count == state.total then return nil, state.layout, state.name, state.members end
+        if payload == "" and state.count == state.total and (not cfg or state.geometry) then
+            return nil, state.layout, state.name, state.members, state.geometry
+        end
         return nil
+    end
+    if kind == "G" then
+        if not cfg or state.geometry or payload == "" or payload:sub(1,1)==";"
+            or payload:sub(-1)==";" or payload:find(";;",1,true) then return nil end
+        local raw = {}
+        for pair in payload:gmatch("[^;]+") do
+            local x,y = pair:match("^(%d+),(%d+)$")
+            if not x or #raw >= M.Capacity then return nil end
+            raw[#raw+1] = {x=tonumber(x),y=tonumber(y)}
+        end
+        state.geometry = M.Geometry(raw,true)
+        return state.geometry and state or nil
     end
     if kind == "I" then
         for row in payload:gmatch("[^;]+") do
@@ -221,6 +253,20 @@ function M.Canonical(layout)
 end
 
 function M.SyncRoster(roster, layout)
+    if cfg then
+        local result, taken, added = M.Canonical(layout), {}, 0
+        for _,p in pairs(result) do taken[p.slot]=true end
+        local slot=1
+        for _,row in ipairs(roster) do
+            if not result[row.guid] then
+                while taken[slot] do slot=slot+1 end
+                if slot > M.Capacity then break end
+                result[row.guid],taken[slot]=M.DefaultSpot(slot),true
+                added=added+1
+            end
+        end
+        return result,added
+    end
     if #roster > M.Capacity then return end
     layout = M.Canonical(layout)
     local result, present, occupied, preferred = {}, {}, {}, {}
@@ -255,7 +301,13 @@ function M.LayoutName(name)
 end
 
 -- Canvas crop preserves the encounter's original saved coordinates on the wire.
-M.CanvasWidth, M.CanvasHeight = 450, 503
+M.CanvasWidth, M.CanvasHeight = cfg and cfg.width or 450, cfg and cfg.height or 503
 function M.CanvasPoint(x, y)
+    if cfg then return M.CanvasWidth*x/1000,M.CanvasHeight*y/1000 end
     return 668 * x / 1000 - 66, 478 * y / 1000
 end
+
+return M
+end
+addon.NewEncounterMapModel = createModel
+addon.SszorakModel = createModel()

@@ -1,0 +1,234 @@
+-- Tests actual map entry, controls, roster changes and raid wire handshake.
+local frames, timers, sent, chat = {}, {}, {}, {}
+local Frame = {}
+Frame.__index = function(_, k) return Frame[k] or function() end end
+function Frame:SetScript(k, v) self.scripts[k] = v end
+function Frame:Fire(k, ...) if self.scripts[k] then return self.scripts[k](self, ...) end end
+function Frame:RegisterEvent(k) self.events[k] = true end
+function Frame:SetText(v) self.text = v end
+function Frame:GetText() return self.text end
+function Frame:SetChecked(v) self.checked=v end
+function Frame:GetChecked() return self.checked end
+function Frame:SetEnabled(v) self.enabled = v end
+function Frame:SetShown(v) if v then self:Show() else self:Hide() end end
+function Frame:Show() self.shown = true end
+function Frame:Hide() self.shown = false; self:Fire("OnHide") end
+function Frame:IsShown() return self.shown end
+function Frame:IsVisible() local parent = rawget(self,"parent"); return self.shown and (not parent or parent:IsVisible()) end
+function Frame:SetWidth(v) self.w = v end
+function Frame:SetPoint(...) self.point = {...} end
+function Frame:SetSize(w,h) self.w, self.h = w,h end
+function Frame:SetHeight(v) self.h = v end
+function Frame:GetFrameLevel() return 10 end
+function Frame:GetSize() return self.w, self.h end
+function Frame:GetWidth() return rawget(self,'w') or 200 end
+function Frame:GetHeight() return rawget(self,'h') or 200 end
+function Frame:GetLeft() return 100 end
+function Frame:GetTop() return 800 end
+function Frame:SetScale(s) self.scale = s end
+function Frame:GetScale() return self.scale end
+function Frame:SetAlpha(a) self.alpha = a end
+function Frame:SetFont(_,size) self.fontSize = size end
+function Frame:SetVerticalScroll(v) self.scroll = v end
+function Frame:SetScrollChild(c) self.child=c end
+function Frame:GetScrollChild() return self.child end
+function Frame:GetVerticalScroll() return rawget(self,'scroll') or 0 end
+function Frame:GetEffectiveScale() return self.scale end
+function Frame:GetCenter() return 500, 400 end
+function Frame:SetVertexColor(r,g,b) self.rgb = {r,g,b} end
+local function make(kind, name, parent)
+    local f = setmetatable({kind=kind,parent=parent,scripts={},events={},shown=true,scale=1}, Frame)
+    frames[#frames+1] = f
+    if name then _G[name] = f end
+    return f
+end
+function Frame:CreateTexture() return make("Texture", nil, self) end
+function Frame:CreateFontString() return make("FontString", nil, self) end
+function CreateFrame(kind, name, parent, template)
+    local f = make(kind, name, parent)
+    f.template = template or false
+    if template == "BasicFrameTemplateWithInset" then f.TitleText = f:CreateFontString(); f.CloseButton = make("Button", nil, f) end
+    return f
+end
+UIParent = make("Root")
+UIParent:SetSize(1600,900)
+GameTooltip = make("Tooltip")
+local popup
+StaticPopupDialogs = {}
+function StaticPopup_Show(id,name,_,data) popup = {id=id,name=name,data=data} end
+function StaticPopup_Hide(id) if popup and popup.id == id then popup = nil end end
+UISpecialFrames = {}
+tinsert = table.insert
+DEFAULT_CHAT_FRAME = {AddMessage = function(_, text) chat[#chat+1] = text end}
+RAID_CLASS_COLORS = {MAGE = {r=.3,g=.7,b=1}, HUNTER={r=.6,g=.9,b=.4}}
+Enum = {RegisterAddonMessagePrefixResult = {Success=0, DuplicatePrefix=1},SendAddonMessageResult={Success=0}}
+C_ChatInfo = {RegisterAddonMessagePrefix=function(p) assert(p=="NET_SSZ1"); return 0 end,
+    SendAddonMessage=function(p,m,c) sent[#sent+1] = {p,m,c}; return 0 end}
+C_Timer = {After=function(_, f) timers[#timers+1] = f end}
+local guidA, guidB = "Player-1234-00000001", "Player-1235-00000002"
+local rows = {{guidA,"Leader","OtherRealm","HUNTER"},{guidB,"Member","HomeRealm","MAGE"}}
+local raid, leader, self, combat, secret, assistant, unavailable = true, guidA, guidA, false, {}, nil, nil
+function IsInRaid() return raid end
+function GetNumGroupMembers() return #rows end
+function GetNormalizedRealmName() return "HomeRealm" end
+function GetTime() return 10 end
+function InCombatLockdown() return combat end
+function issecretvalue(v) return v == secret end
+function UnitIsGroupLeader(u) if u == "player" then return leader == self end; local i=tonumber(u:match("%d+")); return i and rows[i] and rows[i][1]==leader or false end
+function UnitIsGroupAssistant(u) if u == "player" then return assistant == self end; local i=tonumber(u:match("%d+")); return i and rows[i] and rows[i][1]==assistant or false end
+local function unit(u) return rows[tonumber(u:match("%d+"))] end
+function UnitGUID(u) if u == "player" then return self end; local g=unit(u)[1]; if g~=unavailable then return g end end
+function UnitFullName(u) local r=unit(u); return r[2],r[3] end
+function GetRaidRosterInfo(i)
+    local r=rows[i]
+    return r[2].."-"..r[3], r[1]==leader and 2 or (r[1]==assistant and 1 or 0), 1, 90, nil, r[4]
+end
+local cursorX, cursorY = 568, 511
+function GetCursorPosition() return cursorX, cursorY end
+local function eq(a,b) if a~=b then error(tostring(a).." ~= "..tostring(b),2) end end
+local function find(text, kind)
+    for _, f in ipairs(frames) do if f.kind == kind and (not text or text==f.text) then return f end end
+    error("Missing "..tostring(text))
+end
+local addon = {}
+assert(loadfile("SszorakModel.lua"))("Autosplit", addon)
+assert(loadfile("SszorakMap.lua"))("Autosplit", addon)
+
+local es = frames[#frames]
+local registered={}
+C_ChatInfo.RegisterAddonMessagePrefix=function(p) registered[p]=true; return 0 end
+assert(loadfile("TwinFangsMap.lua"))("Autosplit", addon)
+local e=frames[#frames]
+assert(e~=es)
+es:Fire("OnEvent","PLAYER_LOGIN");e:Fire("OnEvent","PLAYER_LOGIN")
+assert(registered.NET_SSZ1 and registered.NET_TF1)
+assert(addon.SszorakModel.Capacity==20 and addon.TwinFangsModel.Capacity==5)
+for i=3,24 do rows[i]={("Player-2345-%08X"):format(i),"Player"..i,"HomeRealm","MAGE"} end
+addon.OpenTwinFangsMap()
+assert(NEToolsTwinFangsWindow==nil,"disabled until enabled or shared")
+addon.SetTwinFangsEnabled(true)
+local twin=NEToolsTwinFangsWindow
+local db=AutosplitCharDB.twinFangs
+assert(twin:IsShown() and db~=AutosplitCharDB.sszorak)
+assert(not next(db.layout or {}),"never automatically places or clears a user’s roster")
+local function descendant(f, parent)
+    while f do if f==parent then return true end;f=rawget(f,"parent") end
+end
+local function action(label, parent)
+    for _,f in ipairs(frames) do
+        if f.kind=="Button" and f.text==label and f:IsVisible() and descendant(f,parent or twin) then return f end
+    end
+end
+assert(not action("Verify"))
+local edit,circles=assert(action("Edit")),assert(action("Edit Circles"))
+assert(edit.enabled and circles.enabled,"24-party roster may edit five positions")
+local canvas
+for _,f in ipairs(frames) do
+    if f.kind=="Frame" and f.parent==twin and f.w==638 and f.h==513 then canvas=f end
+end
+assert(canvas,"full screenshot aspect")
+local start=db.geometry[1]
+eq(start.x,508);eq(start.y,569)
+circles:Fire("OnClick")
+local handles={}
+for _,f in ipairs(frames) do
+    if f.kind=="Button" and f.parent==canvas and f.scripts.OnDragStart and f:IsVisible() then handles[#handles+1]=f end
+end
+eq(#handles,5)
+cursorX,cursorY=100+638*.58,800-513*.68
+handles[1]:Fire("OnDragStart");handles[1]:Fire("OnUpdate");handles[1]:Fire("OnDragStop")
+eq(db.geometry[1].x,580);eq(db.geometry[1].y,680)
+assert(not next(db.layout or {}),"moving a circle must not assign anyone")
+cursorX,cursorY=-100,1500
+handles[5]:Fire("OnDragStart");handles[5]:Fire("OnDragStop")
+eq(db.geometry[5].x,50);eq(db.geometry[5].y,55)
+combat=true;e:Fire("OnEvent","PLAYER_REGEN_DISABLED")
+cursorX,cursorY=300,320
+handles[1]:Fire("OnDragStart");handles[1]:Fire("OnDragStop")
+eq(db.geometry[1].x,580)
+combat=false;e:Fire("OnEvent","PLAYER_REGEN_ENABLED")
+assert(not handles[1]:IsVisible())
+edit:Fire("OnClick")
+local function rosterButton(guid)
+    for _,f in ipairs(frames) do
+        local row=rawget(f,"row")
+        if row and row.guid==guid and f:IsVisible() and descendant(f,NEToolsTwinFangsRoster) then return f end
+    end
+end
+local raider=assert(rosterButton(rows[20][1]))
+local p=db.geometry[1]
+cursorX,cursorY=100+638*p.x/1000,800-513*p.y/1000
+raider:Fire("OnDragStart");raider:Fire("OnDragStop")
+eq(db.layout[rows[20][1]].slot,1)
+local savedGuid=rows[20][1]
+table.remove(rows,20)
+e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
+assert(db.layout[savedGuid])
+assert(action("Sync Roster")):Fire("OnClick")
+assert(db.layout[savedGuid],"Sync may not delete an absent assignment")
+local count=0;for _ in pairs(db.layout) do count=count+1 end
+eq(count,5)
+local function flush()
+    while #timers>0 do table.remove(timers,1)() end
+end
+assert(action("Save Layout")):Fire("OnClick")
+NEToolsTwinFangsLayoutName:SetText("Twin trial")
+NEToolsTwinFangsLayoutName:Fire("OnEnterPressed")
+flush()
+local saved=assert(db.layouts["local:twin trial"])
+eq(saved.geometry[1].x,580);eq(saved.spots[savedGuid].slot,1)
+assert(#sent>0)
+for _,packet in ipairs(sent) do eq(packet[1],"NET_TF1");eq(packet[3],"RAID");assert(#packet[2]<=244) end
+local function firstGeometry()
+    for _,packet in ipairs(sent) do if packet[2]:sub(1,2)=="G:" then return packet end end
+end
+assert(firstGeometry(),"named sharing must include geometry")
+eq(AutosplitCharDB.sszorak.geometry,nil)
+circles:Fire("OnClick")
+cursorX,cursorY=100+638*.7,800-513*.4
+handles[1]:Fire("OnDragStart");handles[1]:Fire("OnDragStop")
+eq(db.geometry[1].x,700)
+eq(saved.geometry[1].x,580,"saved geometry must be a snapshot")
+circles:Fire("OnClick")
+assert(action("Load Layout")):Fire("OnClick")
+assert(action("Twin trial")):Fire("OnClick")
+eq(db.geometry[1].x,580)
+assert(action("Load Layout")):Fire("OnClick")
+local del
+for _,f in ipairs(frames) do
+    if f.kind=="Button" and f.text=="X" and rawget(f,"layoutKey")=="local:twin trial" and f:IsVisible() then del=f end
+end
+assert(del):Fire("OnClick")
+eq(popup.id,"NETOOLS_TWIN_FANGS_DELETE_LAYOUT")
+StaticPopupDialogs[popup.id].OnAccept(nil,popup.data)
+eq(db.layouts["local:twin trial"],nil)
+eq(db.geometry[1].x,580);assert(db.layout[savedGuid])
+local M=addon.TwinFangsModel
+local nextGeometry=M.Geometry(db.geometry);nextGeometry[1]={x=628,y=488}
+local packets=assert(M.Encode(db.layout,123,nil,nil,nextGeometry))
+self=guidB
+e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
+assert(not action("Edit Circles"),"ordinary raider cannot edit geometry")
+local before=db.geometry
+local function deliver(prefix,source,list)
+    for _,m in ipairs(list) do e:Fire("OnEvent","CHAT_MSG_ADDON",prefix,m,"RAID",source) end
+end
+deliver("NET_TF1","Player3-HomeRealm",packets)
+eq(db.geometry,before,"ordinary raider must not send geometry")
+deliver("NET_SSZ1","Leader-OtherRealm",packets)
+eq(db.geometry,before,"old map prefix must not reach Twin Fangs")
+local bad={unpack(packets)}
+for i,m in ipairs(bad) do if m:sub(1,2)=="G:" then bad[i]="G:123:999,999" end end
+deliver("NET_TF1","Leader-OtherRealm",bad)
+eq(db.geometry,before,"wrong geometry must not persist partial data")
+deliver("NET_TF1","Leader-OtherRealm",packets)
+eq(db.geometry[1].x,628);eq(db.geometry[1].y,488)
+assistant=guidB;e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
+assert(action("Edit Circles").enabled,"assistants have the same layout permissions")
+assert(action("Edit")):Fire("OnClick")
+local prior=#sent
+assert(action("Share / Update")):Fire("OnClick")
+flush()
+assert(#sent>prior and sent[prior+1][1]=="NET_TF1")
+assert(AutosplitCharDB.sszorak.enabled~=true and not NEToolsSszorakWindow)
+print("Twin Fangs: actual five-circle editor, full-raid assign, add-only sync, save/load/delete and permission-checked isolated wire passed")

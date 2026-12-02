@@ -299,6 +299,10 @@ local mapEnabled, mapShared, mapOpens = false, false, 0
 function addon.SszorakStatus() return mapEnabled, mapShared end
 function addon.SetSszorakEnabled(value) mapEnabled = not not value end
 function addon.OpenSszorakMap() mapOpens = mapOpens + 1 end
+local twinEnabled,twinOpens=false,0
+function addon.TwinFangsStatus() return twinEnabled,false end
+function addon.SetTwinFangsEnabled(value) twinEnabled=not not value end
+function addon.OpenTwinFangsMap() twinOpens=twinOpens+1 end
 function Frame:SetChecked(value) self.checked = value end
 function Frame:GetChecked() return self.checked end
 function Frame:GetHeight() return self.height or 720 end
@@ -397,6 +401,15 @@ raidTest("Raid Tools has its own category and map controls", function()
     w.sszorakEnabled:Fire("OnClick")
     eq(mapEnabled,true)
     eq(w.sszorakOpen.enabled,true)
+    eq(w.twinFangsEnabled:IsShown(),true)
+    eq(w.twinFangsOpen.enabled,false)
+    w.twinFangsEnabled:SetChecked(true)
+    w.twinFangsEnabled:Fire("OnClick")
+    eq(w.twinFangsOpen.enabled,true)
+    w.twinFangsOpen:Fire("OnClick")
+    SlashCmdList.AUTOSPLIT("twinfangs")
+    eq(twinOpens,2)
+    eq(mapOpens,1)
     eq(scans,before)
     AutosplitMinimapButton:Fire("OnClick")
     eq(w.generalPanel:IsShown(),true)

@@ -1,8 +1,8 @@
 ## Interface: 120105
 ## Title: NE Tools
-## Notes: Night Eternal Tools: split stacks into singles and distribute a chosen quantity once per raid member each night; plan and share Sszorak raid assignments.
+## Notes: Night Eternal Tools: split stacks into singles and distribute a chosen quantity once per raid member each night; plan and share Sszorak and Twin Fangs raid assignments.
 ## Author: Dennis
-## Version: 1.2.23
+## Version: 1.2.24
 ## OptionalDeps: Baganator
 ## SavedVariablesPerCharacter: AutosplitCharDB
 ## IconTexture: Interface\AddOns\Autosplit\Icon
@@ -14,3 +14,4 @@ RaidGiveaway.lua
 RaidWindow.lua
 SszorakModel.lua
 SszorakMap.lua
+TwinFangsMap.lua
