@@ -7,6 +7,7 @@ function Frame:Fire(k, ...) if self.scripts[k] then return self.scripts[k](self,
 function Frame:RegisterEvent(k) self.events[k] = true end
 function Frame:SetText(v) self.text = v end
 function Frame:GetText() return self.text end
+function Frame:GetParent() return rawget(self,"parent") end
 function Frame:SetChecked(v) self.checked=v end
 function Frame:GetChecked() return self.checked end
 function Frame:SetEnabled(v) self.enabled = v end
@@ -342,17 +343,32 @@ eq(db.layoutMembers[savedGuid].name,"Player20-HomeRealm")
 eq(db.layout[savedGuid].slot,1)
 local check=assert(NEToolsTwinFangsAOECC)
 assert(not check:GetChecked(),"optional filter defaults off")
-local known={}
+local known,now={},10
+function GetTime() return now end
 Enum.SpellBookSpellBank={Player=0}
 C_SpellBook={IsSpellKnown=function(id,bank) assert(bank==0);return known[id]==true end}
+local byClass={"WARLOCK","WARLOCK","PRIEST","PRIEST","SHAMAN","ROGUE","UNKNOWN","EVOKER",
+    "WARRIOR","PALADIN","DEATHKNIGHT","MONK","DRUID","DEMONHUNTER","HUNTER","MAGE"}
+for i,class in ipairs(byClass) do rows[i+2][4]=class end
+rows[7][4]=false
+function UnitClass(u) local r=unit(u); if r==rows[7] then return "Shaman","SHAMAN" end end
 assert(action("Edit")):Fire("OnClick")
-local peer, other = rows[3],rows[4]
-assert(rosterButton(peer[1]) and rosterButton(other[1]))
+local warlock, priest, shaman, unsupported = rows[3],rows[5],rows[7],rows[9]
+assert(rosterButton(warlock[1]) and rosterButton(unsupported[1]))
 local beforeFilter=#sent
 check:SetChecked(true);check:Fire("OnClick")
 assert(db.ccOnly and #sent==beforeFilter+1)
 local query=assert(sent[#sent][2]:match("^Q:(%d+)$"))
-assert(not rosterButton(peer[1]) and not rosterButton(other[1]),"unverified peers are filtered only from the list")
+for i,class in ipairs(byClass) do
+    if class~="UNKNOWN" then
+        assert(rosterButton(rows[i+2][1]),class.." visible before any addon response")
+    end
+end
+assert(not rosterButton(unsupported[1]),"unsupported roster class is filtered")
+local info={}
+function GameTooltip:AddLine(line) info[#info+1]=line end
+assert(rosterButton(shaman[1])):Fire("OnEnter")
+assert(table.concat(info," "):find("Capacitor Totem",1,true),"show class spell even if roster class needs UnitClass fallback")
 assert(db.layout[savedGuid].slot==1)
 local visibleAssigned
 for _,f in ipairs(frames) do
@@ -360,26 +376,48 @@ for _,f in ipairs(frames) do
     if f.parent==canvas and row and row.guid==savedGuid and f:IsVisible() then visibleAssigned=true end
 end
 assert(visibleAssigned,"existing map assignments must never be hidden by this filter")
-deliver("NET_TF1",peer[2].."-"..peer[3],{"C:000000000:1"})
-assert(not rosterButton(peer[1]),"stale nonce denied")
-deliver("NET_TF1",peer[2].."-"..peer[3],{"C:"..query..":1"})
-assert(rosterButton(peer[1]),"known AoE CC shows the current peer")
-deliver("NET_TF1",other[2].."-"..other[3],{"C:"..query..":0"})
-assert(not rosterButton(other[1]),"no AoE CC stays hidden")
+deliver("NET_TF1",warlock[2].."-"..warlock[3],{"C:000000000:2"})
+assert(rosterButton(warlock[1]),"stale nonce cannot hide a candidate")
+deliver("NET_TF1",warlock[2].."-"..warlock[3],{"C:"..query..":0"})
+assert(rosterButton(warlock[1]),"legacy negative cannot hide a candidate")
+deliver("NET_TF1",warlock[2].."-"..warlock[3],{"C:"..query..":1"})
+info={}
+assert(rosterButton(warlock[1])):Fire("OnEnter")
+assert(table.concat(info," "):find("confirmed",1,true),"positive proof distinguished from class fallback")
+deliver("NET_TF1",priest[2].."-"..priest[3],{"C:"..query..":2"})
+assert(not rosterButton(priest[1]),"updated negative filters only the roster")
+now=81;e:Fire("OnEvent","SPELLS_CHANGED")
+assert(rosterButton(priest[1]),"expired report restores class candidate")
 assert(not rosterButton(guidA))
 known[46968]=true;e:Fire("OnEvent","SPELLS_CHANGED")
 assert(rosterButton(guidA),"learned local spell appears without waiting for a response")
 check:SetChecked(false);check:Fire("OnClick")
-assert(rosterButton(peer[1]) and rosterButton(other[1]) and db.layout[savedGuid].slot==1)
-self=guidB
+assert(rosterButton(unsupported[1]) and db.layout[savedGuid].slot==1)
+self=guidB;assistant=nil
 e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
+if not NEToolsTwinFangsRoster:IsShown() then NEToolsTwinFangsRosterToggle:Fire("OnClick") end
+assert(check:IsVisible(),"ordinary raiders can see the checkbox in map settings")
+assert(rosterButton(unsupported[1]),"unfiltered viewer sees all raid members")
 local beforePeer=#sent
-deliver("NET_TF1",other[2].."-"..other[3],{"Q:111222333"})
+check:SetChecked(true);check:Fire("OnClick")
+assert(rosterButton(warlock[1]) and not action("Edit") and not action("Share / Update"),("viewer roster is read-only: row=%s edit=%s share=%s panel=%s"):format(tostring((rosterButton(warlock[1]))),tostring((action("Edit"))),tostring((action("Share / Update"))),tostring(NEToolsTwinFangsRoster:IsShown())))
+assert(rosterButton(warlock[1])):Fire("OnDragStart")
+assert(rosterButton(warlock[1])):Fire("OnDragStop")
+eq(db.layout[savedGuid].slot,1)
+eq(#sent,beforePeer,"ordinary viewer does not send queries")
+deliver("NET_TF1",priest[2].."-"..priest[3],{"Q:111222333"})
 eq(#sent,beforePeer)
 deliver("NET_TF1","Leader-OtherRealm",{"Q:111222333"})
 eq(sent[#sent][2],"C:111222333:1")
 eq(#sent,beforePeer+1)
 deliver("NET_TF1","Leader-OtherRealm",{"Q:111222333"})
 eq(#sent,beforePeer+1)
+now=84;known[46968]=nil
+deliver("NET_TF1","Leader-OtherRealm",{"Q:111222334"})
+eq(sent[#sent][2],"C:111222334:2")
+now=88;C_SpellBook=nil;Enum.SpellBookSpellBank=nil
+local beforeUnknown=#sent
+deliver("NET_TF1","Leader-OtherRealm",{"Q:111222335"})
+eq(#sent,beforeUnknown,"unreadable spellbook does not send a negative")
 assert(AutosplitCharDB.sszorak.enabled~=true and not NEToolsSszorakWindow)
 print("Twin Fangs: actual five-circle editor, full-raid assign, circle scaling, no sync, save/load/delete and view-mode sharing passed")

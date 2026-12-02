@@ -153,7 +153,13 @@ local function roster()
             local rankUnit = own and "player" or unit
             if nativeRank ~= 2 and public(UnitIsGroupLeader(rankUnit),"boolean") == true then nativeRank = 2
             elseif not nativeRank and UnitIsGroupAssistant and public(UnitIsGroupAssistant(rankUnit),"boolean") == true then nativeRank = 1 end
-            local row = {guid = guid, name = name, class = public(class, "string"),
+            class = public(class, "string")
+            local race
+            if cc then
+                if not class and UnitClass then local _, token = UnitClass(unit); class=public(token,"string") end
+                if UnitRace then local _, token = UnitRace(unit); race=public(token,"string") end
+            end
+            local row = {guid = guid, name = name, class = class, race = race,
                 rank = nativeRank, own = own}
             seen[guid] = true
             rows[#rows + 1] = row
@@ -194,7 +200,7 @@ local function ownRow(rows)
     for _, row in ipairs(rows) do if row.own then return row end end
 end
 local function ccWanted()
-    return cc and config().ccOnly==true and mayEdit()
+    return cc and config().ccOnly==true
 end
 local function sendCC(message)
     if not cc or not channelReady or not IsInRaid() or InCombatLockdown() then return end
@@ -205,12 +211,12 @@ end
 local function updateCC()
     if not cc then return end
     local wanted=ccWanted()
-    if ccCheck then ccCheck:SetShown(not not mayEdit()); ccCheck:SetChecked(config().ccOnly==true) end
+    if ccCheck then ccCheck:SetChecked(config().ccOnly==true) end
     if not wanted or (not frame:IsShown() or not showPanel()) then
         if ccTicker then ccTicker:Cancel();ccTicker=nil end
         return
     end
-    if channelReady and not InCombatLockdown() then cc.Query(sendCC,false) end
+    if mayEdit() and channelReady and not InCombatLockdown() then cc.Query(sendCC,false) end
     if not ccTicker and C_Timer and C_Timer.NewTicker then
         ccTicker=C_Timer.NewTicker(10,function()
             if not activeDrag and not geometryDrag then refresh() end
@@ -327,6 +333,10 @@ local function rowTooltip(source)
     GameTooltip:SetText(row.name)
     if row.own then GameTooltip:AddLine("Your assigned position", 0.5, 1, 0.8) end
     if row.absent then GameTooltip:AddLine("Saved assignment; player is not in the current raid.", .8,.85,.84,true) end
+    if ccWanted() and source:GetParent()==rosterContent then
+        local detail,verified=cc.Explain(row)
+        if detail then GameTooltip:AddLine(detail,1,verified and 1 or .84,verified and 1 or .55,true) end
+    end
     if mayModify() and not row.absent then GameTooltip:AddLine("Drag the name onto a circle.", 0.8, 0.85, 0.84) end
     GameTooltip:Show()
 end
@@ -481,7 +491,7 @@ refresh = function(message)
             b:SetAlpha((editing or row.own) and 1 or otherOpacity())
             place(b, spot)
             b:SetShown(not geometryMode and (not geometryDrag or geometryDrag~=handles[spot.slot]))
-        elseif edit and not overCapacity then
+        elseif (edit or (cc and IsInRaid())) and not overCapacity then
             entries[#entries+1] = {row=row,spot={slot=M.Capacity+index}}
         end
     end
@@ -557,7 +567,7 @@ refresh = function(message)
     share:SetEnabled(not not (ready and channelReady))
     status:SetText(message or (not IsInRaid() and not layout and ("Join a raid to assign the %d spots."):format(M.Capacity)
         or overCapacity and ("Preview only: reduce the roster to %d to edit."):format(limit)
-        or ccWanted() and #entries==0 and "Waiting for AoE CC confirmation from updated raid addons."
+        or ccWanted() and #entries==0 and "No AoE CC candidates in the current roster."
         or cfg.geometry and mayEdit() and not channelReady and "Raid sharing is unavailable on this client."
         or not complete and IsInRaid() and count > 0 and "Showing the current assignments; live roster is unavailable."
         or not complete and IsInRaid() and "The raid roster is not available right now."
@@ -793,7 +803,8 @@ layoutWindow = function()
     rosterAllowed = not not mayEdit()
     local requested = math.max(35, math.min(130, tonumber(db.size) or 60))
     local shown = showPanel()
-    panelWidth = math.min(rosterAllowed and 352 or 244, math.max(178, math.floor(w * .44)))
+    local showRoster = rosterAllowed or (cc and IsInRaid())
+    panelWidth = math.min(showRoster and 352 or 244, math.max(178, math.floor(w * .44)))
     local sideSpace = shown and panelWidth + 8 or 0
     local s = math.min(requested / 100,
         (w - sideSpace) / (width + 12), h / (miniHeight + 12))
@@ -805,8 +816,12 @@ layoutWindow = function()
     panel:SetShown(shown)
     panelToggle.activeWash:SetShown(shown)
     panelTitle:SetText(rosterAllowed and "Raid Roster" or "Map Settings")
-    rosterScroll:SetShown(rosterAllowed)
-    status:SetShown(rosterAllowed)
+    rosterScroll:SetShown(showRoster)
+    status:SetShown(showRoster)
+    if ccCheck then
+        ccCheck:ClearAllPoints()
+        ccCheck:SetPoint("TOPLEFT",10,rosterAllowed and -249 or -221)
+    end
     local sw = math.max(108, panelWidth - 24)
     status:SetWidth(panelWidth - 22)
     for _, control in ipairs({editButton, unlock, save, share, load, verify or geometryButton, sync}) do control:SetWidth(math.floor((panelWidth - 29) / 2)) end
@@ -822,12 +837,16 @@ layoutWindow = function()
     frame:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x / s, y / s)
     local mapTop = y + s * (miniHeight / 2 - 16)
     local rowsHigh = math.min(10,rosterCount) * (nameSize() + 9)
-    local desiredH = rosterAllowed and (317 + rowsHigh) or 222
+    local listTop = (cc and not rosterAllowed) and 253 or 284
+    local listOverhead = listTop + 33
+    local desiredH = showRoster and (listOverhead + rowsHigh) or (cc and 252 or 222)
     local panelTop = math.min(h - 5, math.max(math.min(desiredH + 5,398), mapTop))
     local panelH = math.min(desiredH, panelTop - 5)
     if layoutPicker then layoutPicker:SetHeight(math.min(247,panelH-12)) end
     panel:SetSize(panelWidth, panelH)
-    rosterScroll:SetSize(sw, math.max(1, panelH - 317))
+    rosterScroll:ClearAllPoints()
+    rosterScroll:SetPoint("TOPLEFT",12,-listTop)
+    rosterScroll:SetSize(sw, math.max(1, panelH - listOverhead))
     panel:ClearAllPoints()
     if cfg.geometry and shown and w - x - M.CanvasWidth * s / 2 < panelWidth and x > w / 2 then
         panel:SetPoint("TOPRIGHT", canvas, "TOPLEFT", 0, panelTop - mapTop)
@@ -1094,15 +1113,15 @@ local function installCCCheckbox()
     ccCheck:SetPoint("TOPLEFT",10,-249)
     label(ccCheck,"GameFontHighlightSmall","LEFT",ccCheck,"RIGHT",3,0,"AoE CC only")
     ccCheck:SetScript("OnClick",function(self)
-        if not mayEdit() then return end
         config().ccOnly=not not self:GetChecked()
-        if channelReady and config().ccOnly and not InCombatLockdown() then cc.Query(sendCC,true) end
+        if mayEdit() and channelReady and config().ccOnly and not InCombatLockdown() then cc.Query(sendCC,true) end
+        layoutWindow()
         refresh()
     end)
     ccCheck:SetScript("OnEnter",function(self)
         GameTooltip:SetOwner(self,"ANCHOR_RIGHT")
         GameTooltip:SetText("AoE CC only")
-        GameTooltip:AddLine("Filters the roster, not the map. Other raiders need an updated NE Tools to confirm their current spells.",1,1,1,true)
+        GameTooltip:AddLine("Filters the roster, not the map. Shows classes that can bring AoE CC even without NE Tools. Hover a name to tell confirmed abilities from possible talents.",1,1,1,true)
         GameTooltip:Show()
     end)
     ccCheck:SetScript("OnLeave",function() GameTooltip:Hide() end)
