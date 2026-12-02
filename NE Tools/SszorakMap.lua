@@ -432,8 +432,8 @@ refresh = function(message)
             if cfg.geometry then
                 local diameter = circleDiameter()
                 b:SetSize(diameter,diameter)
-                b.dot:SetSize(diameter * .79,diameter * .79)
-                b.edge:SetSize(diameter * .85,diameter * .85)
+                b.dot:SetSize(diameter,diameter)
+                b.edge:Hide()
             end
             local badgePx = mini and 11 or 16
             b.badge:SetSize(badgePx / s,badgePx / s)
@@ -445,10 +445,10 @@ refresh = function(message)
                     or math.max(7, math.min(10,math.floor(pixels * .66 + .5)))
             end
             b:SetFrameLevel(canvas:GetFrameLevel() + (row.own and 5 or 2))
-            b.name:SetWidth((mini and (row.own and 48 or 34) or 102) / s)
+            b.name:SetWidth((cfg.geometry and math.max(104,pixels*8) or (mini and (row.own and 48 or 34) or 102)) / s)
             b.name:SetFont(font, math.max(12, math.floor(pixels / s + .5)), mini and "OUTLINE" or "THICKOUTLINE")
             b.name:SetTextColor(1,1,1)
-            b.name:SetText(M.MapLabel(shortName(row), s))
+            b.name:SetText(M.MapLabel(shortName(row), s, cfg.geometry and 6 or nil))
             b:SetAlpha((editing or row.own) and 1 or otherOpacity())
             place(b, spot)
             b:SetShown(not geometryMode and (not geometryDrag or geometryDrag~=handles[spot.slot]))
@@ -463,7 +463,7 @@ refresh = function(message)
             local diameter = circleDiameter()
             marker:SetSize(diameter, diameter)
             marker.number:SetShown(not filled[slot])
-            marker:SetShown(not geometryMode and (not geometryDrag or geometryDrag~=handles[slot]))
+            marker:SetShown(not filled[slot] and not geometryMode and (not geometryDrag or geometryDrag~=handles[slot]))
             marker:SetAlpha(1)
         else
             marker:SetShown(not geometryMode and not filled[slot])
@@ -964,22 +964,13 @@ local function createCanvas()
         disk:SetTexture("Interface\\AddOns\\Autosplit\\SszorakToken")
         if cfg.geometry then
             marker:SetFrameLevel(canvas:GetFrameLevel() + 1)
-            local function disc(layer, inset, r, g, b, a)
-                local t = marker:CreateTexture(nil, layer)
-                t:SetPoint("TOPLEFT", inset, -inset)
-                t:SetPoint("BOTTOMRIGHT", -inset, inset)
-                t:SetTexture("Interface\\AddOns\\Autosplit\\SszorakToken")
-                t:SetVertexColor(r,g,b,a)
-            end
-            disk:SetVertexColor(.035, .055, .045, 1)
-            if slot <= 2 then disc("BORDER",2,1,.84,.19,1)
-            else disc("BORDER",2,.30,.84,1,1) end
-            disc("ARTWORK",6,.055,.095,.075,.95)
+            if slot <= 2 then disk:SetVertexColor(1,.84,.19,1)
+            else disk:SetVertexColor(.30,.84,1,1) end
         else
             disk:SetVertexColor(.09, .20, .19, .88)
         end
         local n = label(marker, "GameFontHighlightSmall", "CENTER", marker, "CENTER", 0, 0, slot)
-        if cfg.geometry then n:SetTextColor(1,.99,.94)
+        if cfg.geometry then n:SetTextColor(.02,.04,.04)
         else n:SetTextColor(.55, .74, .69) end
         marker.number = n
         empty[slot] = marker

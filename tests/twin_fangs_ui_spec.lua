@@ -149,6 +149,11 @@ for i,marker in ipairs(markers()) do
         if f.kind=="Texture" and f.parent==marker and col and math.max(unpack(col))==1 then rgb=col end
     end
     assert(rgb and (i<=2 and rgb[1]==1 or i>2 and rgb[3]==1))
+    local textures=0
+    for _,f in ipairs(frames) do
+        if f.kind=="Texture" and f.parent==marker then textures=textures+1 end
+    end
+    eq(textures,1,"an empty circle is a single solid fill, not a layered outline")
 end
 for _,f in ipairs(frames) do assert(f.text~="Drag map" and f.text~="Map locked") end
 canvas:Fire("OnDragStart");eq(twin.moving,true)
@@ -214,9 +219,22 @@ local count=0;for _ in pairs(db.layout) do count=count+1 end
 eq(count,1)
 db.dimPercent=100
 e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
-eq(#markers(),5,"dimming players must not hide any circle")
+eq(#markers(),4,"the occupied spot uses its class disk without an outline")
 for _,marker in ipairs(markers()) do eq(marker.alpha,1) end
 db.dimPercent=30
+local assigned
+for _,f in ipairs(frames) do
+    if f.parent==canvas and rawget(f,"dot") and f:IsVisible() then assigned=f end
+end
+assert(assigned and not assigned.edge:IsShown())
+eq(assigned.name.text,"Player")
+db.size=35;e:Fire("OnEvent","DISPLAY_SIZE_CHANGED")
+eq(assigned.name.text,"Player");assert(assigned.name.w*twin:GetScale()>=104)
+local accented="\195\137\195\178\195\184\195\167\195\159\195\182"
+eq(addon.TwinFangsModel.MapLabel(accented.."name",.35,6),accented)
+eq(addon.TwinFangsModel.MapLabel("Short",.35,6),"Short")
+eq(addon.SszorakModel.MapLabel("Player20",.35),"Play")
+db.size=60;e:Fire("OnEvent","DISPLAY_SIZE_CHANGED")
 local function flush()
     while #timers>0 do table.remove(timers,1)() end
 end

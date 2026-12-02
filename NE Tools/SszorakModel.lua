@@ -230,10 +230,11 @@ end
 
 -- Use actual rendered scale, including compact mode and screen-fit constraints.
 -- Match complete UTF-8 characters rather than cutting a multibyte name in half.
-function M.MapLabel(name, scale)
+function M.MapLabel(name, scale, minimum)
     local limit = scale < .50 and 4 or scale < .67 and 5 or
         scale < .78 and 6 or scale < .90 and 7
     if not limit then return name end
+    limit = math.max(limit,minimum or 0)
     local units = {}
     for char in name:gmatch("[^%z\128-\191][\128-\191]*") do
         units[#units + 1] = char
