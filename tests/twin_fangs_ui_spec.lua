@@ -349,14 +349,18 @@ function GetTime() return now end
 Enum.SpellBookSpellBank={Player=0}
 C_SpellBook={IsSpellKnown=function(id,bank) assert(bank==0);return known[id]==true end}
 assert(action("Edit")):Fire("OnClick")
-local warlock, priest, shaman = rows[3],rows[5],rows[7]
-warlock[4],priest[4],shaman[4]="WARLOCK","PRIEST","SHAMAN"
+local warlock, priest, shaman, mage, racial = rows[3],rows[5],rows[7],rows[8],rows[9]
+warlock[4],priest[4],shaman[4],mage[4],racial[4]="WARLOCK","PRIEST","SHAMAN","MAGE","DRUID"
+function UnitRace(u) if unit(u)==racial then return "Tauren","Tauren" end end
 assert(rosterButton(warlock[1]) and rosterButton(priest[1]))
 local beforeFilter=#sent
 check:SetChecked(true);check:Fire("OnClick")
 assert(db.ccOnly and #sent==beforeFilter+1)
 local query=assert(sent[#sent][2]:match("^X:(%d+)$"))
-assert(not rosterButton(warlock[1]) and not rosterButton(shaman[1]),"unverified classes are not guesses")
+assert(rosterButton(warlock[1]) and rosterButton(shaman[1]),
+    "mixed raid without addon replies must not go blank")
+assert(rosterButton(priest[1]) and rosterButton(racial[1]) and not rosterButton(mage[1]))
+assert(rosterButton(priest[1]).ccBadge:IsShown(),"unverified row visibly labeled")
 local visibleAssigned
 for _,f in ipairs(frames) do
     local row=rawget(f,"row")
@@ -364,25 +368,29 @@ for _,f in ipairs(frames) do
 end
 assert(visibleAssigned and db.layout[savedGuid].slot==1,"map assignments never filtered")
 deliver("NET_TF1",priest[2].."-"..priest[3],{"C:"..query..":1","Y:000000000:1"})
-assert(not rosterButton(priest[1]),"legacy broad CC and stale stun packets do not qualify")
+assert(rosterButton(priest[1]).ccBadge:IsShown(),"legacy broad CC and stale packets never verify")
 deliver("NET_TF1",warlock[2].."-"..warlock[3],{"Y:"..query..":1"})
 deliver("NET_TF1",shaman[2].."-"..shaman[3],{"Y:"..query..":1"})
 deliver("NET_TF1",priest[2].."-"..priest[3],{"Y:"..query..":2"})
+assert(rosterButton(priest[1]).ccBadge:IsShown(),"a legacy stun-only no cannot rule out an AoE fear")
+deliver("NET_TF1",priest[2].."-"..priest[3],{"Y:"..query..":3"})
+assert(not rosterButton(priest[1]).ccBadge:IsShown(),"a verified AoE fear qualifies")
+deliver("NET_TF1",priest[2].."-"..priest[3],{"Y:"..query..":4"})
 assert(rosterButton(warlock[1]) and rosterButton(shaman[1]) and not rosterButton(priest[1]))
 local info={}
 function GameTooltip:AddLine(line) info[#info+1]=line end
 assert(rosterButton(shaman[1])):Fire("OnEnter")
-assert(table.concat(info," "):find("AoE stun:",1,true))
+assert(table.concat(info," "):find("AoE fear or stun:",1,true))
 local function localSpells(ids,expected)
     known={}
     for _,id in ipairs(ids) do known[id]=true end
     e:Fire("OnEvent","SPELLS_CHANGED")
     eq(not not rosterButton(guidA),expected,table.concat(ids,","))
 end
-for _,id in ipairs({46968,30283,1122,119381,192058,179057,1234195,191427,279302,109248,20549,255654}) do
+for _,id in ipairs({46968,30283,1122,119381,192058,179057,1234195,191427,279302,109248,20549,255654,5246,5484,207684,8122}) do
     localSpells({id},true)
 end
-for _,id in ipairs({5246,5484,207684,207167,8122,105421,31661,113724,99,102359,368970,357214,200733,255937,408,217832,107570,357210,403631,371032,436162}) do
+for _,id in ipairs({207167,105421,5782,31661,113724,99,102359,368970,357214,200733,255937,408,217832,107570,357210,403631,371032,436162}) do
     localSpells({id},false)
 end
 localSpells({107570,436162},true)
@@ -401,7 +409,7 @@ localSpells({403631},false)
 rank=1;localSpells({403631},true)
 C_Traits=nil;C_ClassTalents=nil
 now=81;localSpells({46968},true)
-assert(not rosterButton(warlock[1]),"expired proof does not count as confirmed")
+assert(rosterButton(warlock[1]).ccBadge:IsShown(),"expired proof becomes unverified, not absent")
 check:SetChecked(false);check:Fire("OnClick")
 assert(rosterButton(priest[1]) and db.layout[savedGuid].slot==1)
 self=guidB;assistant=nil
@@ -410,14 +418,14 @@ if not NEToolsTwinFangsRoster:IsShown() then NEToolsTwinFangsRosterToggle:Fire("
 assert(check:IsVisible() and rosterButton(priest[1]),"ordinary viewers can use the filter")
 local beforePeer=#sent
 check:SetChecked(true);check:Fire("OnClick")
-assert(not rosterButton(warlock[1]) and not action("Edit") and not action("Share / Update"))
+assert(rosterButton(warlock[1]).ccBadge:IsShown() and not action("Edit") and not action("Share / Update"))
 eq(#sent,beforePeer,"ordinary viewer does not send queries")
 deliver("NET_TF1",priest[2].."-"..priest[3],{"X:111222333"})
 eq(#sent,beforePeer)
 deliver("NET_TF1","Leader-OtherRealm",{"X:111222333"})
 eq(sent[#sent][2],"Y:111222333:1")
 deliver("NET_TF1",warlock[2].."-"..warlock[3],{"Y:111222333:1"})
-assert(rosterButton(warlock[1]),"ordinary member sees verified stun from the officer query")
+assert(not rosterButton(warlock[1]).ccBadge:IsShown(),"ordinary member sees verified stun from the officer query")
 assert(rosterButton(warlock[1])):Fire("OnDragStart")
 assert(rosterButton(warlock[1])):Fire("OnDragStop")
 eq(db.layout[savedGuid].slot,1)
@@ -425,7 +433,7 @@ deliver("NET_TF1","Leader-OtherRealm",{"X:111222333"})
 eq(#sent,beforePeer+1,"deduplicate officer requests")
 now=84;known[46968]=nil;known[8122]=true
 deliver("NET_TF1","Leader-OtherRealm",{"X:111222334"})
-eq(sent[#sent][2],"Y:111222334:2","Psychic Scream must never report a stun")
+eq(sent[#sent][2],"Y:111222334:3","Psychic Scream reports fear, not stun")
 now=88;C_SpellBook=nil;Enum.SpellBookSpellBank=nil
 local beforeUnknown=#sent
 deliver("NET_TF1","Leader-OtherRealm",{"X:111222335"})

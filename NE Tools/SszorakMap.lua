@@ -153,7 +153,13 @@ local function roster()
             local rankUnit = own and "player" or unit
             if nativeRank ~= 2 and public(UnitIsGroupLeader(rankUnit),"boolean") == true then nativeRank = 2
             elseif not nativeRank and UnitIsGroupAssistant and public(UnitIsGroupAssistant(rankUnit),"boolean") == true then nativeRank = 1 end
-            local row = {guid = guid, name = name, class = public(class, "string"),
+            class=public(class,"string")
+            local race
+            if cc then
+                if not class and UnitClass then local _,token=UnitClass(unit); class=public(token,"string") end
+                if UnitRace then local _,token=UnitRace(unit); race=public(token,"string") end
+            end
+            local row = {guid = guid, name = name, class = class, race = race,
                 rank = nativeRank, own = own}
             seen[guid] = true
             rows[#rows + 1] = row
@@ -345,6 +351,11 @@ local function makeRosterRow()
     b.name = label(b, "GameFontHighlight", "LEFT", b, "LEFT", 39, 0)
     b.name:SetJustifyH("LEFT")
     b.name:SetWordWrap(false)
+    if cc then
+        b.ccBadge=label(b,"GameFontHighlightSmall","RIGHT",b,"RIGHT",-4,0,"?")
+        b.ccBadge:SetTextColor(1,.81,.35)
+        b.ccBadge:Hide()
+    end
     b:SetScript("OnEnter", rowTooltip)
     b:SetScript("OnLeave", function() GameTooltip:Hide() end)
     wireDrag(b)
@@ -352,7 +363,10 @@ local function makeRosterRow()
 end
 local function renderRoster(entries, editing)
     local rowH = nameSize() + 9
-    table.sort(entries, function(a,b) return a.spot.slot < b.spot.slot end)
+    table.sort(entries, function(a,b)
+        if a.ccState~=b.ccState then return a.ccState=="confirmed" end
+        return a.spot.slot < b.spot.slot
+    end)
     local listWidth = math.max(65, (panelWidth - 32) / 2)
     for i, entry in ipairs(entries) do
         local b = rosterRows[i] or makeRosterRow()
@@ -366,7 +380,9 @@ local function renderRoster(entries, editing)
         b.number:SetTextColor(entry.row.own and 1 or .78, entry.row.own and .85 or .84, entry.row.own and .4 or .81)
         if cfg.geometry then b.number:SetFont(font, math.max(12,nameSize()), "") end
         b.name:SetFont(font, nameSize(), "OUTLINE")
-        b.name:SetWidth(listWidth - 43)
+        local unverified=entry.ccState=="unverified"
+        if cc then b.ccBadge:SetShown(unverified) end
+        b.name:SetWidth(listWidth - (unverified and 56 or 43))
         b.name:SetText(shortName(entry.row))
         b.name:SetTextColor(r,g,blue)
         b:SetAlpha((editing or entry.row.own) and 1 or otherOpacity())
@@ -401,6 +417,11 @@ local function createToken()
     b.name = label(b, "GameFontHighlightSmall", "CENTER", b, "CENTER", 0, -1)
     b.name:SetWidth(140)
     b.name:SetWordWrap(false)
+    if cc then
+        b.ccBadge=label(b,"GameFontHighlightSmall","RIGHT",b,"RIGHT",-4,0,"?")
+        b.ccBadge:SetTextColor(1,.81,.35)
+        b.ccBadge:Hide()
+    end
     b:SetScript("OnEnter", rowTooltip)
     b:SetScript("OnLeave", function() GameTooltip:Hide() end)
     wireDrag(b)
@@ -530,10 +551,16 @@ refresh = function(message)
     local canSave = mayEdit() and not InCombatLockdown() and not overCapacity and (count > 0 or cfg.geometry)
     if not canSave and saveDialog:IsShown() then saveDialog:Hide() end
     updateCC()
+    local verifiedCC,unverifiedCC=0,0
     if ccWanted() then
         local shown={}
         for _,entry in ipairs(entries) do
-            if cc.Allows(entry.row) then shown[#shown+1]=entry end
+            local state=cc.Status(entry.row)
+            if state then
+                entry.ccState=state
+                if state=="confirmed" then verifiedCC=verifiedCC+1 else unverifiedCC=unverifiedCC+1 end
+                shown[#shown+1]=entry
+            end
         end
         entries=shown
     end
@@ -561,7 +588,8 @@ refresh = function(message)
     share:SetEnabled(not not (ready and channelReady))
     status:SetText(message or (not IsInRaid() and not layout and ("Join a raid to assign the %d spots."):format(M.Capacity)
         or overCapacity and ("Preview only: reduce the roster to %d to edit."):format(limit)
-        or ccWanted() and #entries==0 and "No verified AoE stuns. Other raiders need updated NE Tools."
+        or ccWanted() and #entries==0 and "No AoE fear or stun matches in the current roster."
+        or ccWanted() and ("%d confirmed  |  %d unverified (?)"):format(verifiedCC,unverifiedCC)
         or cfg.geometry and mayEdit() and not channelReady and "Raid sharing is unavailable on this client."
         or not complete and IsInRaid() and count > 0 and "Showing the current assignments; live roster is unavailable."
         or not complete and IsInRaid() and "The raid roster is not available right now."
@@ -1105,7 +1133,7 @@ local function installCCCheckbox()
     ccCheck=CreateFrame("CheckButton","NEToolsTwinFangsAOECC",panel,"UICheckButtonTemplate")
     ccCheck:SetSize(22,22)
     ccCheck:SetPoint("TOPLEFT",10,-249)
-    label(ccCheck,"GameFontHighlightSmall","LEFT",ccCheck,"RIGHT",3,0,"AoE stun only")
+    label(ccCheck,"GameFontHighlightSmall","LEFT",ccCheck,"RIGHT",3,0,"AoE fear or stun")
     ccCheck:SetScript("OnClick",function(self)
         config().ccOnly=not not self:GetChecked()
         if mayEdit() and channelReady and config().ccOnly and not InCombatLockdown() then cc.Query(sendCC,true) end
@@ -1114,8 +1142,8 @@ local function installCCCheckbox()
     end)
     ccCheck:SetScript("OnEnter",function(self)
         GameTooltip:SetOwner(self,"ANCHOR_RIGHT")
-        GameTooltip:SetText("AoE stun only")
-        GameTooltip:AddLine("Shows only learned PvE abilities that can stun multiple enemies. Other players need updated NE Tools to verify their talents. Circle assignments are never filtered.",1,1,1,true)
+        GameTooltip:SetText("AoE fear or stun")
+        GameTooltip:AddLine("Filters for AoE fears and stuns. Confirmed abilities appear first. A question mark means the class or race can bring one but their current talents have not been verified. Circle assignments are unchanged.",1,1,1,true)
         GameTooltip:Show()
     end)
     ccCheck:SetScript("OnLeave",function() GameTooltip:Hide() end)

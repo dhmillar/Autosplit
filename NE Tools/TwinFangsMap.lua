@@ -1,6 +1,6 @@
 local _, addon = ...
 -- Retail Midnight 12.1.5: PvE abilities that can stun multiple enemies.
--- See README's Twin Fangs spell audit. No fears, disorients, roots, knockbacks,
+-- See README for the spell audit. No ordinary disorients, roots, knockbacks,
 -- PvP-only talents, or creature-type-only effects such as Wake of Ashes.
 local areaStuns={
     46968,                -- Warrior: Shockwave
@@ -12,6 +12,12 @@ local areaStuns={
     109248,               -- Hunter: Binding Shot (stuns when enemies cross the tether)
     20549,255654,         -- Racial: War Stomp / Bull Rush
 }
+local areaFears={5246,5484,8122,207684} -- Intimidating Shout, Howl of Terror, Psychic Scream, Sigil of Misery (fear aura)
+-- Class/race only establishes that a spell is possible. No class-only row
+-- is presented as verified; negative replies override the candidate list.
+local classCC={WARRIOR=true,WARLOCK=true,MONK=true,SHAMAN=true,DEMONHUNTER=true,
+    DEATHKNIGHT=true,HUNTER=true,EVOKER=true,PRIEST=true}
+local racialCC={Tauren=true,HighmountainTauren=true}
 local riderTalents={
     { talent=436162, casts={107570} },          -- Mountain Thane Storm Bolts requires Storm Bolt
     { talent=371032, casts={357210,403631} },   -- Terror of the Skies + Deep Breath or Breath of Eons
@@ -70,6 +76,15 @@ local function knowsAreaStun()
     if not uncertain then return false end
 end
 
+local function knowsAreaFear()
+    local unknown
+    for _,id in ipairs(areaFears) do
+        local known=knows(id)
+        if known==true then return true end
+        if known==nil then unknown=true end
+    end
+    if not unknown then return false end
+end
 local function newCCFilter()
     local eligible,answered={},{}
     local nonce,queried,observedNonce,observedAt
@@ -80,15 +95,25 @@ local function newCCFilter()
         nonce,queried,observedNonce,observedAt=nil,nil,nil,nil
     end
     local function confirmed(row)
-        if row.own then return knowsAreaStun() end
+        if row.own then
+            local stun,fear=knowsAreaStun(),knowsAreaFear()
+            if stun==true or fear==true then return true end
+            if stun==false and fear==false then return false end
+            return
+        end
         local record=eligible[row.guid]
         if record and GetTime()-record.at<=70 then return record.ok end
     end
-    function F.Allows(row)
-        return not row.absent and confirmed(row)==true
+    function F.Status(row)
+        if row.absent then return end
+        local known=confirmed(row)
+        if known==true then return "confirmed" end
+        if known==nil and (classCC[row.class] or racialCC[row.race]) then return "unverified" end
     end
     function F.Explain(row)
-        if not row.absent and confirmed(row)==true then return "AoE stun: learned ability confirmed.", true end
+        local state=F.Status(row)
+        if state=="confirmed" then return "AoE fear or stun: learned ability confirmed.", true end
+        if state=="unverified" then return "This raider can learn an AoE fear or stun. Their current talents have not been verified.", false end
     end
     function F.Query(send,force)
         local now=GetTime()
@@ -111,13 +136,16 @@ local function newCCFilter()
             local prior=answered[row.guid]
             if prior and (prior.tag==tag or now-prior.at<2) then return true end
             answered[row.guid]={tag=tag,at=now}
-            local known=knowsAreaStun()
-            -- Stun-only packets are separate from old broad CC replies.
-            if known~=nil then send("Y:"..tag..":"..(known and "1" or "2")) end
+            local stun,fear=knowsAreaStun(),knowsAreaFear()
+            -- A 1.2.35 stun yes (1) is also valid here; its stun no (2)
+            -- cannot rule out a fear. New fear yes/no-both use 3 and 4.
+            local code = stun==true and "1" or fear==true and "3"
+                or stun==false and fear==false and "4"
+            if code then send("Y:"..tag..":"..code) end
         elseif kind=="Y" and ((tag==nonce and queried and now-queried<=20)
             or (tag==observedNonce and observedAt and now-observedAt<=20))
-            and (flag=="1" or flag=="2") then
-            eligible[row.guid]={ok=flag=="1",at=now}
+            and (flag=="1" or flag=="3" or flag=="4") then
+            eligible[row.guid]={ok=flag~="4",at=now}
             return true,true
         end
         return true
