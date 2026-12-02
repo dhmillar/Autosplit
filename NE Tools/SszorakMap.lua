@@ -106,7 +106,15 @@ local function rememberMembers(rows)
     end
     return db.members
 end
+local function circleScale()
+    return math.max(50, math.min(170, tonumber(config().circleScale) or 100))
+end
+local function circleDiameter()
+    local scale = frame:GetScale()
+    return (scale < .40 and 24 or 31) * 1.30 * (circleScale() / 100) / scale
+end
 local function otherOpacity()
+    if cfg.geometry then return .70 end
     local db = config()
     local percent = tonumber(db.dimPercent) or (db.dimOthers == false and 0 or 30)
     return (100 - math.max(0,math.min(100,percent))) / 100
@@ -169,6 +177,9 @@ local function mayEdit()
 end
 local function mayModify()
     return editMode and mayEdit() and not InCombatLockdown()
+end
+local function twinCanShare(total)
+    return mayEdit() and not InCombatLockdown() and not geometryDrag and total <= limit
 end
 local function showPanel()
     if mayEdit() then return config().rosterOpen ~= false end
@@ -248,12 +259,13 @@ local function stopDrag(source, finish)
     x, y = x / scale - left, top - y / scale
     -- Hit test against fixed circle centers. Empty space never changes an assignment.
     local closest, best
+    local radius = cfg.geometry and circleDiameter() * .5 or 30
     for slot = 1, M.Capacity do
         local p = circle(slot)
         local cx,cy = M.CanvasPoint(p.x,p.y)
         local dx, dy = x - cx, y - cy
         local d = dx * dx + dy * dy
-        if d <= 30 * 30 and (not best or d < best) then closest, best = slot, d end
+        if d <= radius * radius and (not best or d < best) then closest, best = slot, d end
     end
     if not closest then return end
     local rows, leader, complete = roster()
@@ -413,6 +425,12 @@ refresh = function(message)
             b.number:SetText(spot.slot)
             b.name:Show()
             local s = frame:GetScale()
+            if cfg.geometry then
+                local diameter = circleDiameter()
+                b:SetSize(diameter,diameter)
+                b.dot:SetSize(diameter * .79,diameter * .79)
+                b.edge:SetSize(diameter * .85,diameter * .85)
+            end
             local badgePx = mini and 11 or 16
             b.badge:SetSize(badgePx / s,badgePx / s)
             b.number:SetFont(font, math.floor((mini and 8 or 11) / s + .5), "OUTLINE")
@@ -438,7 +456,7 @@ refresh = function(message)
     for slot, marker in ipairs(empty) do
         place(marker,circle(slot))
         if cfg.geometry then
-            local diameter = (mini and 24 or 31) / frame:GetScale()
+            local diameter = circleDiameter()
             marker:SetSize(diameter, diameter)
             marker.number:SetShown(not filled[slot])
             marker:SetShown(not geometryMode)
@@ -455,6 +473,8 @@ refresh = function(message)
         geometryButton:SetEnabled(not not (mayEdit() and complete and not InCombatLockdown()))
         geometryButton:SetText(geometryMode and "Done Circles" or "Edit Circles")
         for slot,handle in ipairs(handles) do
+            local diameter = circleDiameter()
+            handle:SetSize(diameter,diameter)
             if handle~=geometryDrag then place(handle,circle(slot)) end
             handle:SetShown(not not geometryMode)
         end
@@ -470,18 +490,22 @@ refresh = function(message)
     editButton:SetText(editMode and "Done Editing" or "Edit")
     editButton:SetEnabled(not not (edit and complete and not overCapacity and not InCombatLockdown()))
     save:SetShown(not not mayEdit())
-    share:SetShown(not not edit)
-    sync:SetShown(not not edit)
-    sync:SetEnabled(not not allowed)
+    share:SetShown(not not (cfg.geometry and mayEdit() or edit))
+    if sync then
+        sync:SetShown(not not edit)
+        sync:SetEnabled(not not allowed)
+    end
     if verify then
         verify:SetShown(not not mayEdit())
         verify:SetEnabled(not not (mayEdit() and complete and not overCapacity and not InCombatLockdown() and next(draft)))
     end
     load:SetEnabled(not (mayEdit() and InCombatLockdown()))
     save:SetEnabled(not not canSave)
-    share:SetEnabled(not not (allowed and channelReady))
+    local ready = (cfg.geometry and twinCanShare(total) or not cfg.geometry and allowed)
+    share:SetEnabled(not not (ready and channelReady))
     status:SetText(message or (not IsInRaid() and not layout and ("Join a raid to assign the %d spots."):format(M.Capacity)
         or overCapacity and ("Preview only: reduce the roster to %d to edit."):format(limit)
+        or cfg.geometry and mayEdit() and not channelReady and "Raid sharing is unavailable on this client."
         or not complete and IsInRaid() and count > 0 and "Showing the current assignments; live roster is unavailable."
         or not complete and IsInRaid() and "The raid roster is not available right now."
         or edit and ("%d/%d assigned%s"):format(count,M.Capacity, activeName and ("  |  " .. activeName) or "")
@@ -533,7 +557,11 @@ local function capture(forSave)
         if not layout or (not cfg.geometry and not next(layout)) then return end
         return M.Canonical(layout), complete and canAssign(ownRow(rows))
     end
-    if geometryMode or not mayModify() or not complete or not leader or not canAssign(ownRow(rows)) then return end
+    if cfg.geometry then
+        if not twinCanShare(total) then return end
+    elseif geometryMode or not mayModify() or not complete or not leader or not canAssign(ownRow(rows)) then
+        return
+    end
     return M.Canonical(draft)
 end
 local function sendLayout(layout, name)
@@ -728,7 +756,7 @@ layoutWindow = function()
     status:SetShown(rosterAllowed)
     local sw = math.max(108, panelWidth - 24)
     status:SetWidth(panelWidth - 22)
-    for _, control in ipairs({editButton, unlock, save, share, sync, load, verify or geometryButton}) do control:SetWidth(math.floor((panelWidth - 29) / 2)) end
+    for _, control in ipairs({editButton, unlock, save, share, load, verify or geometryButton, sync}) do control:SetWidth(math.floor((panelWidth - 29) / 2)) end
     editButton:SetShown(rosterAllowed)
     unlock:ClearAllPoints()
     if rosterAllowed then unlock:SetPoint("TOPRIGHT",-10,-38)
@@ -966,21 +994,86 @@ local function installHeaderDrag()
         if mapUnlocked() and not geometryDrag then moving = true; frame:StartMoving() end
     end)
     header:SetScript("OnDragStop", stopMove)
-    if cfg.geometry then
-        header.moveHint = label(header,"GameFontHighlightSmall","LEFT",header,"LEFT",6,0,
-            mapUnlocked() and "Drag map" or "Map locked")
-        header.moveHint:SetTextColor(1,.95,.76)
-    end
 end
 local function installUnlockButton()
     unlock = button(panel, "", 0, 0, 104, function()
         config().unlocked = not mapUnlocked()
         unlock:SetText(mapUnlocked() and "Lock" or "Unlock")
-        if cfg.geometry and header.moveHint then header.moveHint:SetText(mapUnlocked() and "Drag map" or "Map locked") end
     end)
     unlock:ClearAllPoints()
     unlock:SetPoint("TOPRIGHT", -10, -38)
     unlock:SetText(mapUnlocked() and "Lock" or "Unlock")
+end
+local function makeSlider(caption, key, y, low, high, step, value, callback)
+    label(panel, "GameFontHighlightSmall", "TOPLEFT", panel, "TOPLEFT", 12, y, caption)
+    local valueText = label(panel, "GameFontHighlightSmall", "TOPRIGHT", panel, "TOPRIGHT", -12, y, "")
+    local control = CreateFrame("Slider", nil, panel)
+    control:SetPoint("TOPLEFT", 12, y - 16)
+    control:SetPoint("TOPRIGHT", -12, y - 16)
+    control:SetHeight(17)
+    control:SetOrientation("HORIZONTAL")
+    control:SetMinMaxValues(low, high)
+    control:SetValueStep(step)
+    control:SetObeyStepOnDrag(true)
+    control:EnableMouse(true)
+    local track = color(control, "BACKGROUND", .17,.28,.25,1)
+    track:SetPoint("LEFT", 2, 0); track:SetPoint("RIGHT", -2, 0); track:SetHeight(4)
+    local thumb = color(control, "OVERLAY", .47,.87,.72,1)
+    thumb:SetSize(10, 15)
+    control:SetThumbTexture(thumb)
+    control:SetValue(math.max(low, math.min(high, tonumber(config()[key]) or value)))
+    control:SetScript("OnValueChanged", function(_, n)
+        config()[key] = n
+        valueText:SetText(tostring(n) .. (key == "nameSize" and " pt" or "%"))
+        callback()
+    end)
+    return control, valueText
+end
+local function installThirdSlider()
+    if cfg.geometry then
+        local control, value = makeSlider("Circle Scale","circleScale",-146,50,170,5,100,function() refresh() end)
+        control.settingKey = "circleScale"
+        value:SetText(("%d%%"):format(circleScale()))
+    else
+        local control, value = makeSlider("Other player transparency","dimPercent",-146,0,100,1,
+            config().dimOthers == false and 0 or 30,function() refresh() end)
+        control.settingKey = "dimPercent"
+        value:SetText(("%d%%"):format(math.floor((1-otherOpacity())*100 + .5)))
+    end
+end
+local function installActionButtons()
+    save = button(panel, "Save Layout", 10, 0, 104, saveLayout)
+    save:ClearAllPoints()
+    save:SetPoint("TOPLEFT", 10, -188)
+    share = button(panel, "Share / Update", 0, 0, 104, shareLayout)
+    share:ClearAllPoints()
+    share:SetPoint("TOPRIGHT", -10, -188)
+    if not cfg.geometry then
+        sync = button(panel,"Sync Roster",10,-219,104,syncRoster)
+        sync:ClearAllPoints(); sync:SetPoint("TOPRIGHT",-10,-219)
+    end
+    load = button(panel,"Load Layout",0,0,104,function()
+        saveDialog:Hide()
+        layoutPicker:Show()
+        refreshPicker()
+        pickerScroll:SetVerticalScroll(0)
+    end)
+    if cfg.geometry then
+        geometryButton=button(panel,"Edit Circles",10,-219,104,toggleGeometry)
+        geometryButton:ClearAllPoints()
+        geometryButton:SetPoint("TOPRIGHT",-10,-219)
+    else
+    verify = button(panel,"Verify",10,-249,104,verifyRoster)
+    verify:ClearAllPoints()
+    verify:SetPoint("TOPRIGHT",-10,-249)
+    verify:SetScript("OnEnter",function(self)
+        GameTooltip:SetOwner(self,"ANCHOR_RIGHT")
+        GameTooltip:SetText("Verify against the current raid")
+        GameTooltip:AddLine("Clear spots for players who left. Keep everyone else's spot.",1,1,1,true)
+        GameTooltip:Show()
+    end)
+    verify:SetScript("OnLeave",function() GameTooltip:Hide() end)
+    end
 end
 local function createWindow()
     if frame then return end
@@ -1064,31 +1157,6 @@ local function createWindow()
     editButton:ClearAllPoints()
     editButton:SetPoint("TOPLEFT",10,-38)
     installUnlockButton()
-    local function makeSlider(caption, key, y, low, high, step, value, callback)
-        label(panel, "GameFontHighlightSmall", "TOPLEFT", panel, "TOPLEFT", 12, y, caption)
-        local valueText = label(panel, "GameFontHighlightSmall", "TOPRIGHT", panel, "TOPRIGHT", -12, y, "")
-        local control = CreateFrame("Slider", nil, panel)
-        control:SetPoint("TOPLEFT", 12, y - 16)
-        control:SetPoint("TOPRIGHT", -12, y - 16)
-        control:SetHeight(17)
-        control:SetOrientation("HORIZONTAL")
-        control:SetMinMaxValues(low, high)
-        control:SetValueStep(step)
-        control:SetObeyStepOnDrag(true)
-        control:EnableMouse(true)
-        local track = color(control, "BACKGROUND", .17,.28,.25,1)
-        track:SetPoint("LEFT", 2, 0); track:SetPoint("RIGHT", -2, 0); track:SetHeight(4)
-        local thumb = color(control, "OVERLAY", .47,.87,.72,1)
-        thumb:SetSize(10, 15)
-        control:SetThumbTexture(thumb)
-        control:SetValue(math.max(low, math.min(high, tonumber(config()[key]) or value)))
-        control:SetScript("OnValueChanged", function(_, n)
-            config()[key] = n
-            valueText:SetText(tostring(n) .. (key == "nameSize" and " pt" or "%"))
-            callback()
-        end)
-        return control, valueText
-    end
     slider, sizeText = makeSlider("Map size", "size", -76, 35, 130, 5, 60, function()
         -- Resizing the linked map reanchors the roster. Keep the slider still
         -- until the pointer has released it, so its track cannot chase the thumb.
@@ -1110,40 +1178,8 @@ local function createWindow()
     local nameSlider
     nameSlider, nameValue = makeSlider("Name size", "nameSize", -116, 11, 22, 1, 13, function() refresh() end)
     nameValue:SetText(tostring(nameSize()) .. " pt")
-    local dimSlider, dimValue = makeSlider("Other player transparency","dimPercent",-146,0,100,1,
-        config().dimOthers == false and 0 or 30,function() refresh() end)
-    dimSlider.settingKey = "dimPercent"
-    dimValue:SetText(("%d%%"):format(math.floor((1-otherOpacity())*100 + .5)))
-    save = button(panel, "Save Layout", 10, 0, 104, saveLayout)
-    save:ClearAllPoints()
-    save:SetPoint("TOPLEFT", 10, -188)
-    share = button(panel, "Share / Update", 0, 0, 104, shareLayout)
-    share:ClearAllPoints()
-    share:SetPoint("TOPRIGHT", -10, -188)
-    sync = button(panel,"Sync Roster",10,-219,104,syncRoster)
-    sync:ClearAllPoints(); sync:SetPoint("TOPRIGHT",-10,-219)
-    load = button(panel,"Load Layout",0,0,104,function()
-        saveDialog:Hide()
-        layoutPicker:Show()
-        refreshPicker()
-        pickerScroll:SetVerticalScroll(0)
-    end)
-    if cfg.geometry then
-        geometryButton=button(panel,"Edit Circles",10,-249,104,toggleGeometry)
-        geometryButton:ClearAllPoints()
-        geometryButton:SetPoint("TOPRIGHT",-10,-249)
-    else
-    verify = button(panel,"Verify",10,-249,104,verifyRoster)
-    verify:ClearAllPoints()
-    verify:SetPoint("TOPRIGHT",-10,-249)
-    verify:SetScript("OnEnter",function(self)
-        GameTooltip:SetOwner(self,"ANCHOR_RIGHT")
-        GameTooltip:SetText("Verify against the current raid")
-        GameTooltip:AddLine("Clear spots for players who left. Keep everyone else's spot.",1,1,1,true)
-        GameTooltip:Show()
-    end)
-    verify:SetScript("OnLeave",function() GameTooltip:Hide() end)
-    end
+    installThirdSlider()
+    installActionButtons()
     createLayoutDialogs()
     status = label(panel, "GameFontHighlightSmall", "BOTTOMLEFT", panel, "BOTTOMLEFT", 11, 8)
     status:SetJustifyH("LEFT")
@@ -1227,7 +1263,7 @@ events:SetScript("OnEvent", function(_, event, p, message, channel, sender)
         if not sender or not message then return end
         local rows, leader, complete = roster()
         validateSession(leader)
-        if not complete or #rows > limit or not leader then return end
+        if #rows > limit or (not cfg.geometry and (not complete or not leader)) then return end
         local publisher, senderKey = nil, normalized(sender)
         for _, row in ipairs(rows) do
             if canAssign(row) and not row.own and normalized(row.name) == senderKey then

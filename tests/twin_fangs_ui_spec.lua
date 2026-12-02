@@ -148,11 +148,26 @@ for i,marker in ipairs(markers()) do
     end
     assert(rgb and (i<=2 and rgb[1]==1 or i>2 and rgb[3]==1))
 end
+for _,f in ipairs(frames) do assert(f.text~="Drag map" and f.text~="Map locked") end
 canvas:Fire("OnDragStart");eq(twin.moving,true)
 canvas:Fire("OnDragStop");eq(twin.moving,false);assert(db.x and db.y)
 assert(action("Lock")):Fire("OnClick")
 canvas:Fire("OnDragStart");eq(twin.moving,false)
 assert(action("Unlock")):Fire("OnClick")
+local circleSlider
+for _,f in ipairs(frames) do
+    if f.kind=="Slider" and descendant(f,twin) then
+        assert(rawget(f,"settingKey")~="dimPercent")
+        if rawget(f,"settingKey")=="circleScale" then circleSlider=f end
+    end
+end
+assert(circleSlider)
+local beforeSize=markers()[1].w
+assert(math.abs(beforeSize*twin:GetScale()-31*1.30)<.01)
+circleSlider:Fire("OnValueChanged",150)
+eq(db.circleScale,150)
+assert(math.abs(markers()[1].w-beforeSize*1.5)<.01)
+circleSlider:Fire("OnValueChanged",100)
 local start=db.geometry[1]
 eq(start.x,508);eq(start.y,569)
 circles:Fire("OnClick")
@@ -191,10 +206,10 @@ local savedGuid=rows[20][1]
 table.remove(rows,20)
 e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
 assert(db.layout[savedGuid])
-assert(action("Sync Roster")):Fire("OnClick")
-assert(db.layout[savedGuid],"Sync may not delete an absent assignment")
+assert(not action("Sync Roster"),"Twin Fangs uses manual assignments only")
+assert(db.layout[savedGuid],"leaving must not delete an assignment")
 local count=0;for _ in pairs(db.layout) do count=count+1 end
-eq(count,5)
+eq(count,1)
 db.dimPercent=100
 e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
 eq(#markers(),5,"dimming players must not hide any circle")
@@ -253,14 +268,20 @@ local bad={unpack(packets)}
 for i,m in ipairs(bad) do if m:sub(1,2)=="G:" then bad[i]="G:123:999,999" end end
 deliver("NET_TF1","Leader-OtherRealm",bad)
 eq(db.geometry,before,"wrong geometry must not persist partial data")
+unavailable=rows[3][1]
 deliver("NET_TF1","Leader-OtherRealm",packets)
 eq(db.geometry[1].x,628);eq(db.geometry[1].y,488)
+unavailable=nil
 assistant=guidB;e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
 assert(action("Edit Circles").enabled,"assistants have the same layout permissions")
-assert(action("Edit")):Fire("OnClick")
 local prior=#sent
-assert(action("Share / Update")):Fire("OnClick")
+unavailable=rows[3][1]
+e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
+local shareButton=assert(action("Share / Update"))
+assert(shareButton.enabled,"sharing should work outside Edit with an unrelated unavailable roster member")
+shareButton:Fire("OnClick")
 flush()
+unavailable=nil
 assert(#sent>prior and sent[prior+1][1]=="NET_TF1")
 assert(AutosplitCharDB.sszorak.enabled~=true and not NEToolsSszorakWindow)
-print("Twin Fangs: actual five-circle editor, full-raid assign, add-only sync, save/load/delete and permission-checked isolated wire passed")
+print("Twin Fangs: actual five-circle editor, full-raid assign, circle scaling, no sync, save/load/delete and view-mode sharing passed")
