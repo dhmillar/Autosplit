@@ -334,6 +334,7 @@ local function renderRoster(entries, editing)
         b.swatch:SetColorTexture(r,g,blue,1)
         b.number:SetText(entry.spot.slot <= M.Capacity and ("%02d"):format(entry.spot.slot) or "--")
         b.number:SetTextColor(entry.row.own and 1 or .78, entry.row.own and .85 or .84, entry.row.own and .4 or .81)
+        if cfg.geometry then b.number:SetFont(font, math.max(12,nameSize()), "") end
         b.name:SetFont(font, nameSize(), "OUTLINE")
         b.name:SetWidth(listWidth - 43)
         b.name:SetText(shortName(entry.row))
@@ -361,9 +362,10 @@ local function createToken()
     b.edge:SetPoint("CENTER")
     local badge = b:CreateTexture(nil, "ARTWORK", nil, 3)
     badge:SetTexture("Interface\\AddOns\\Autosplit\\SszorakToken")
-    badge:SetVertexColor(.19, .24, .30, 1)
+    if cfg.geometry then badge:SetVertexColor(.035,.055,.07,1)
+    else badge:SetVertexColor(.19, .24, .30, 1) end
     badge:SetSize(24, 24)
-    badge:SetPoint("CENTER", b, "TOPLEFT", 5, -3)
+    badge:SetPoint("CENTER", b, "TOPLEFT", cfg.geometry and 3 or 5, cfg.geometry and -2 or -3)
     b.badge = badge
     b.number = label(b, "GameFontHighlightSmall", "CENTER", badge, "CENTER", 0, 0)
     b.name = label(b, "GameFontHighlightSmall", "CENTER", b, "CENTER", 0, -1)
@@ -435,10 +437,11 @@ refresh = function(message)
                 b.dot:SetSize(diameter,diameter)
                 b.edge:Hide()
             end
-            local badgePx = mini and 11 or 16
+            local badgePx = cfg.geometry and (mini and 17 or 21) or (mini and 11 or 16)
             b.badge:SetSize(badgePx / s,badgePx / s)
-            b.number:SetFont(font, math.floor((mini and 8 or 11) / s + .5), "OUTLINE")
-            b.number:SetTextColor(1, .98, .91)
+            b.number:SetFont(font, math.floor((cfg.geometry and (mini and 12 or 15) or (mini and 8 or 11)) / s + .5),
+                cfg.geometry and "" or "OUTLINE")
+            b.number:SetTextColor(1, cfg.geometry and 1 or .98, cfg.geometry and 1 or .91)
             local pixels = nameSize()
             if mini then
                 pixels = row.own and math.max(10, math.min(14,pixels - 2))
@@ -469,7 +472,12 @@ refresh = function(message)
             marker:SetShown(not geometryMode and not filled[slot])
             marker:SetAlpha(editing and 1 or otherOpacity())
         end
-        marker.number:SetFont(font,math.floor((mini and 8 or 11) / frame:GetScale() + .5),"OUTLINE")
+        if cfg.geometry then
+            local px = math.min(mini and 14 or 17, circleDiameter() * frame:GetScale() * .68)
+            marker.number:SetFont(font,math.floor(px / frame:GetScale() + .5),"")
+        else
+            marker.number:SetFont(font,math.floor((mini and 8 or 11) / frame:GetScale() + .5),"OUTLINE")
+        end
     end
     local allowed = editing and not geometryMode
     if geometryButton then
@@ -483,6 +491,8 @@ refresh = function(message)
             if handle~=geometryDrag then place(handle,circle(slot)) end
             local dragging = geometryDrag==handle
             handle.disk:SetShown(not not (geometryMode or dragging))
+            local px = math.min(mini and 14 or 17, diameter * frame:GetScale() * .68)
+            handle.number:SetFont(font,math.floor(px / frame:GetScale() + .5),"OUTLINE")
             handle.number:SetShown(not not (geometryMode or dragging))
             handle:SetShown(not not (geometryMode or dragging or quick))
         end
@@ -824,7 +834,7 @@ local function createCircleHandles()
                 local x,y=GetCursorPosition()
                 local function clamp(v,a,z) return math.floor(math.max(a,math.min(z,v))+.5) end
                 return {slot=slot,x=clamp((x/scale-left)*1000/M.CanvasWidth,50,950),
-                    y=clamp((top-y/scale)*1000/M.CanvasHeight,55,945)}
+                    y=clamp((top-y/scale)*1000/M.CoordinateHeight,55,945)}
             end
             b:SetScript("OnDragStart",function(self)
                 if not (geometryMode or quickCircleMove()) or not mayEdit() or InCombatLockdown() then return end

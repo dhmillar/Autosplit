@@ -303,8 +303,9 @@ end
 
 -- Canvas crop preserves the encounter's original saved coordinates on the wire.
 M.CanvasWidth, M.CanvasHeight = cfg and cfg.width or 450, cfg and cfg.height or 503
+M.CoordinateHeight = cfg and (cfg.coordinateHeight or M.CanvasHeight) or 478
 function M.CanvasPoint(x, y)
-    if cfg then return M.CanvasWidth*x/1000,M.CanvasHeight*y/1000 end
+    if cfg then return M.CanvasWidth*x/1000,M.CoordinateHeight*y/1000 end
     return 668 * x / 1000 - 66, 478 * y / 1000
 end
 

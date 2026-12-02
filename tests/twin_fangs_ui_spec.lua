@@ -128,9 +128,14 @@ local edit,circles=assert(action("Edit")),assert(action("Edit Circles"))
 assert(edit.enabled and circles.enabled,"24-party roster may edit five positions")
 local canvas
 for _,f in ipairs(frames) do
-    if f.kind=="Frame" and f.parent==twin and f.w==638 and f.h==513 then canvas=f end
+    if f.kind=="Frame" and f.parent==twin and f.w==638 and f.h==602 then canvas=f end
 end
-assert(canvas,"full screenshot aspect")
+assert(canvas,"taller artwork canvas")
+local mapModel=addon.TwinFangsModel
+local _,top=mapModel.CanvasPoint(0,mapModel.DefaultSpot(3).y)
+local _,bottom=mapModel.CanvasPoint(0,mapModel.DefaultSpot(5).y)
+assert(math.abs(top-(602-bottom))<3,"original top and new bottom margins should match")
+assert(math.abs(bottom-464)<1,"original spot stays on the artwork")
 local function markers()
     local out={}
     for _,f in ipairs(frames) do
@@ -143,6 +148,7 @@ end
 eq(#markers(),5,"five visible empty circles")
 for i,marker in ipairs(markers()) do
     eq(marker.alpha,1); assert(marker.w*twin:GetScale()>=24)
+    assert(marker.number.fontSize*twin:GetScale()>=16)
     local rgb
     for _,f in ipairs(frames) do
         local col=rawget(f,"rgb")
@@ -227,6 +233,7 @@ for _,f in ipairs(frames) do
     if f.parent==canvas and rawget(f,"dot") and f:IsVisible() then assigned=f end
 end
 assert(assigned and not assigned.edge:IsShown())
+assert(assigned.number.fontSize*twin:GetScale()>=14 and assigned.badge.w*twin:GetScale()>=21)
 eq(assigned.name.text,"Player")
 db.size=35;e:Fire("OnEvent","DISPLAY_SIZE_CHANGED")
 eq(assigned.name.text,"Player");assert(assigned.name.w*twin:GetScale()>=104)
