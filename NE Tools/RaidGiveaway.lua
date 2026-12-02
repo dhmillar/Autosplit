@@ -12,6 +12,39 @@ local function ReadableGUID(unit)
     return ReadableText(UnitGUID(unit))
 end
 
+local function ReadablePlayerName(value)
+    local name=ReadableText(value)
+    if name and name~="Unknown" and name~=UNKNOWNOBJECT and name:find("%S") then return name end
+end
+
+local function UnitDisplayName(unit)
+    local direct=ReadablePlayerName(GetUnitName(unit,true))
+    if direct and direct:find("-",1,true) then return direct end
+    if UnitFullName then
+        local name,realm=UnitFullName(unit)
+        name,realm=ReadablePlayerName(name),ReadableText(realm)
+        if name and realm and not name:find("-",1,true) then return name.."-"..realm end
+        direct=name or direct
+    end
+    return direct
+end
+
+local function RaidName(unit,index)
+    local name=UnitDisplayName(unit)
+    if name and name:find("-",1,true) then return name end
+    local rosterName=GetRaidRosterInfo and ReadablePlayerName(GetRaidRosterInfo(index))
+    return rosterName or name
+end
+
+local function FindRaidUnit(guid)
+    local self=ReadableGUID("player")
+    if not guid or not self or not IsInRaid() or guid==self then return end
+    for index=1,GetNumGroupMembers() do
+        local unit="raid"..index
+        if ReadableGUID(unit)==guid then return unit,index end
+    end
+end
+
 local function Matches(info, item)
     return info and info.itemID == item.itemID and (not item.link or info.hyperlink == item.link)
 end
@@ -45,12 +78,13 @@ end
 
 function controller:Roster()
     local roster = {}
-    if not IsInRaid() then return roster end
+    local selfGUID=ReadableGUID("player")
+    if not selfGUID or not IsInRaid() then return roster end
     for index = 1, GetNumGroupMembers() do
         local unit = "raid" .. index
         local guid = ReadableGUID(unit)
-        if guid and not UnitIsUnit(unit, "player") then
-            roster[#roster + 1] = {guid = guid, name = ReadableText(GetUnitName(unit, true)) or "Unknown"}
+        if guid and guid~=selfGUID then
+            roster[#roster + 1] = {guid = guid, name = RaidName(unit,index) or "Unknown"}
         end
     end
     table.sort(roster, function(a, b) return a.name < b.name end)
@@ -58,11 +92,7 @@ function controller:Roster()
 end
 
 function controller:IsMember(guid)
-    if not guid or not IsInRaid() or guid == ReadableGUID("player") then return false end
-    for index = 1, GetNumGroupMembers() do
-        if ReadableGUID("raid" .. index) == guid then return true end
-    end
-    return false
+    return FindRaidUnit(guid)~=nil
 end
 
 local function Outgoing()
@@ -430,6 +460,46 @@ function controller:ToggleEnabled()
     self:Notify(self.db.enabled and "Raid giveaway resumed." or "Raid giveaway paused.")
 end
 
+local openingTrade
+local function StopOpeningTrade()
+    local pending=openingTrade
+    openingTrade=nil
+    if pending and pending.ticker then pending.ticker:Cancel() end
+end
+local function TryOpeningTrade()
+    local p=openingTrade
+    if not p then return end
+    if p.serial~=controller.tradeSerial or not Autosplit.TradeBusy then StopOpeningTrade();return end
+    if not controller.db.enabled or not controller.db.item or not IsInRaid() or InCombatLockdown() then
+        StopOpeningTrade();return
+    end
+    local guid=ReadableGUID("NPC")
+    if p.guid and guid and guid~=p.guid then
+        StopOpeningTrade()
+        controller:Notify("Giveaway skipped: the trade recipient changed while opening.")
+        return
+    end
+    p.guid=p.guid or guid
+    local unit,index=FindRaidUnit(guid)
+    local rosterName=unit and RaidName(unit,index)
+    local name=rosterName
+    if unit and (not rosterName or not rosterName:find("-",1,true)) then
+        local tradeName=UnitDisplayName("NPC")
+        if tradeName and tradeName:find("-",1,true) then name=tradeName
+        else name=rosterName or tradeName end
+    end
+    -- Nothing mutates bags or reserves the recipient until this exact, still
+    -- open trade has both a live raid GUID and a usable name.
+    if name and TradeFrame and TradeFrame:IsShown() and not controller.engine.active then
+        StopOpeningTrade()
+        local ok,err=controller.engine:Begin({guid=guid,name=name})
+        if not ok and err then controller:Notify(err) end
+    elseif GetTime()>=p.deadline then
+        StopOpeningTrade()
+        controller:Notify(controller.engine.active and "Waiting for the previous trade to settle."
+            or "Giveaway skipped: the raid trade recipient could not be verified. Reopen the trade to try again.")
+    end
+end
 local settleTicker
 local function StopSettlement()
     if settleTicker then settleTicker:Cancel(); settleTicker = nil end
@@ -449,19 +519,19 @@ events:SetScript("OnEvent", function(_, event, ...)
         CancelPlacement()
         controller.tradeSerial = (controller.tradeSerial or 0) + 1
         Autosplit.TradeBusy = true
-        local guid = ReadableGUID("NPC")
-        local name = ReadableText(GetUnitName("NPC", true))
-        if guid and controller:IsMember(guid) then
-            -- Prefer the roster spelling of the exact GUID, since the trade
-            -- unit can omit its name or realm during the opening event.
-            for _, member in ipairs(controller:Roster()) do
-                if member.guid == guid and member.name ~= "Unknown" then name = member.name; break end
+        StopOpeningTrade()
+        if controller.db.enabled and controller.db.item and IsInRaid() and not InCombatLockdown() then
+            openingTrade={serial=controller.tradeSerial,deadline=GetTime()+1.5}
+            TryOpeningTrade()
+            if openingTrade then
+                openingTrade.ticker=C_Timer.NewTicker(.10,TryOpeningTrade)
             end
         end
-        local partner = {guid = guid, name = name}
-        local ok, error = engine:Begin(partner)
-        if not ok and error then controller:Notify(error) end
     elseif event == "TRADE_ACCEPT_UPDATE" then
+        local playerAccepted, targetAccepted = ...
+        if openingTrade and (playerAccepted==true or playerAccepted==1 or targetAccepted==true or targetAccepted==1) then
+            StopOpeningTrade()
+        end
         engine:AcceptUpdate(...)
     elseif event == "TRADE_PLAYER_ITEM_CHANGED" or event == "TRADE_TARGET_ITEM_CHANGED" or event == "TRADE_MONEY_CHANGED"
         or event == "PLAYER_TRADE_MONEY" then
@@ -477,6 +547,7 @@ events:SetScript("OnEvent", function(_, event, ...)
             engine:Cancelled("WoW reported that the trade was cancelled.")
         end
     elseif event == "TRADE_CLOSED" then
+        StopOpeningTrade()
         engine:Close()
         if engine.active and not settleTicker then
             settleTicker = C_Timer.NewTicker(0.2, function()
@@ -489,6 +560,9 @@ events:SetScript("OnEvent", function(_, event, ...)
                 end
             end)
         elseif not engine.active then StopSettlement() end
+    elseif event == "GROUP_ROSTER_UPDATE" then
+        TryOpeningTrade()
+        if Autosplit.RefreshWindow then Autosplit.RefreshWindow() end
     elseif event == "BAG_UPDATE_DELAYED" then
         engine:Poll()
         if Autosplit.RefreshWindow then Autosplit.RefreshWindow() end

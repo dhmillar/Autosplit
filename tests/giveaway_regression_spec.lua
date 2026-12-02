@@ -61,14 +61,17 @@ local function world(stacks, quantity, options)
     IsInRaid = function() return true end
     GetNumGroupMembers = function() return 2 end
     UnitGUID = function(unit)
-        if unit == "NPC" then return w.npc end
+        if unit == "NPC" then return w.npcReady~=false and w.npc or nil end
+        if unit == "raid2" and w.rosterReady==false then return nil end
         return unit == "raid2" and "Player-Raider" or "Player-Self"
     end
     GetUnitName = function(unit)
+        if (unit=="NPC" or unit=="raid2") and w.onlyRosterName then return nil end
         if unit == "NPC" and options.missingNpcName then return nil end
         if unit == "NPC" and not w.npc then return end
         return (unit == "NPC" or unit == "raid2") and "Raider-Realm" or "Self-Realm"
     end
+    GetRaidRosterInfo=function(index) if index==2 and w.onlyRosterName then return "Coolcrusher-TestRealm" end end
     UnitIsUnit = function(a, b) return UnitGUID(a) == UnitGUID(b) end
     ItemLocation = {CreateFromBagAndSlot = function(_, bag, slot) return {bag = bag, slot = slot} end}
     C_Item = {GetItemGUID = function(location)
@@ -207,6 +210,43 @@ test("successful trade gets the name from the matching raid GUID if the trade un
     w:fire("UI_ERROR_MESSAGE", LE_GAME_ERR_TRADE_COMPLETE, ERR_TRADE_COMPLETE); w:advance(1)
     eq(w.controller.engine:History()[1].name, "Raider-Realm")
 end)
+test("Coolcrusher is identified after trade and raid GUIDs arrive and gets one staged rune",function()
+    local w=world({20},1)
+    w.npcReady,w.rosterReady,w.onlyRosterName=false,false,true
+    w:openTrade()
+    w:advance(.35);eq(w.clickCalls,0)
+    w.npcReady,w.rosterReady=true,true
+    w:fire("GROUP_ROSTER_UPDATE")
+    w:advance(1)
+    eq(w.clickCalls,1);eq(w.outgoing[1].stackCount,1)
+    eq(w.controller.engine.active.partner.name,"Coolcrusher-TestRealm")
+    eq(#w.controller.engine:History(),0)
+end)
+
+test("an unresolved outsider never causes bag pickup or a trade",function()
+    local w=world({20},1)
+    w.npc,w.open="Player-Outsider",true
+    w:fire("TRADE_SHOW");w:advance(3)
+    eq(w.pickupCalls,0);eq(w.splitCalls,0);eq(w.clickCalls,0)
+    assert(w.controller.status:find("could not be verified",1,true))
+end)
+
+test("identity waiting cannot cross a close, accept click, or change of recipient",function()
+    for _,afterOpen in ipairs({
+        function(w) CloseTrade() end,
+        function(w) w:accept(1,0) end,
+        function(w) w.npc="Player-Other" end,
+    }) do
+        local w=world({20},1)
+        w.rosterReady=false
+        w:openTrade();w:advance(.2)
+        afterOpen(w)
+        w.rosterReady=true
+        w:advance(2)
+        eq(w.pickupCalls,0);eq(w.splitCalls,0);eq(w.clickCalls,0)
+    end
+end)
+
 test("changing partner during a delayed split stops every later trade click", function()
     local w = world({20}); w:openTrade(); w:advance(0.08)
     w.npc = "Player-Other"; w:advance(6); eq(w.clickCalls, 0)
