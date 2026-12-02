@@ -340,5 +340,46 @@ deliver("NET_TF1","Member-HomeRealm",actual)
 eq(db.geometry[5].x,230);eq(db.geometry[5].y,770)
 eq(db.layoutMembers[savedGuid].name,"Player20-HomeRealm")
 eq(db.layout[savedGuid].slot,1)
+local check=assert(NEToolsTwinFangsAOECC)
+assert(not check:GetChecked(),"optional filter defaults off")
+local known={}
+Enum.SpellBookSpellBank={Player=0}
+C_SpellBook={IsSpellKnown=function(id,bank) assert(bank==0);return known[id]==true end}
+assert(action("Edit")):Fire("OnClick")
+local peer, other = rows[3],rows[4]
+assert(rosterButton(peer[1]) and rosterButton(other[1]))
+local beforeFilter=#sent
+check:SetChecked(true);check:Fire("OnClick")
+assert(db.ccOnly and #sent==beforeFilter+1)
+local query=assert(sent[#sent][2]:match("^Q:(%d+)$"))
+assert(not rosterButton(peer[1]) and not rosterButton(other[1]),"unverified peers are filtered only from the list")
+assert(db.layout[savedGuid].slot==1)
+local visibleAssigned
+for _,f in ipairs(frames) do
+    local row=rawget(f,"row")
+    if f.parent==canvas and row and row.guid==savedGuid and f:IsVisible() then visibleAssigned=true end
+end
+assert(visibleAssigned,"existing map assignments must never be hidden by this filter")
+deliver("NET_TF1",peer[2].."-"..peer[3],{"C:000000000:1"})
+assert(not rosterButton(peer[1]),"stale nonce denied")
+deliver("NET_TF1",peer[2].."-"..peer[3],{"C:"..query..":1"})
+assert(rosterButton(peer[1]),"known AoE CC shows the current peer")
+deliver("NET_TF1",other[2].."-"..other[3],{"C:"..query..":0"})
+assert(not rosterButton(other[1]),"no AoE CC stays hidden")
+assert(not rosterButton(guidA))
+known[46968]=true;e:Fire("OnEvent","SPELLS_CHANGED")
+assert(rosterButton(guidA),"learned local spell appears without waiting for a response")
+check:SetChecked(false);check:Fire("OnClick")
+assert(rosterButton(peer[1]) and rosterButton(other[1]) and db.layout[savedGuid].slot==1)
+self=guidB
+e:Fire("OnEvent","GROUP_ROSTER_UPDATE")
+local beforePeer=#sent
+deliver("NET_TF1",other[2].."-"..other[3],{"Q:111222333"})
+eq(#sent,beforePeer)
+deliver("NET_TF1","Leader-OtherRealm",{"Q:111222333"})
+eq(sent[#sent][2],"C:111222333:1")
+eq(#sent,beforePeer+1)
+deliver("NET_TF1","Leader-OtherRealm",{"Q:111222333"})
+eq(#sent,beforePeer+1)
 assert(AutosplitCharDB.sszorak.enabled~=true and not NEToolsSszorakWindow)
 print("Twin Fangs: actual five-circle editor, full-raid assign, circle scaling, no sync, save/load/delete and view-mode sharing passed")

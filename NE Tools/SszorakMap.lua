@@ -8,6 +8,7 @@ local frameKey, eventKey = cfg.frameKey or "NEToolsSszorak", cfg.eventKey or "SS
 local storageKey = cfg.storageKey or "Sszorak"
 local limit = cfg.rosterLimit or M.Capacity
 local geometry, geometryMode, geometryButton, geometryDrag
+local cc, ccCheck, ccTicker = cfg.ccFilter
 local handles, geometryTouched = {}, false
 local frame, canvas, slider, sizeText, status, unlock, save, share
 local header, panel, panelToggle, editButton, rosterScroll, rosterContent, ghost, nameValue, refresh, layoutWindow
@@ -192,12 +193,37 @@ end
 local function ownRow(rows)
     for _, row in ipairs(rows) do if row.own then return row end end
 end
+local function ccWanted()
+    return cc and config().ccOnly==true and mayEdit()
+end
+local function sendCC(message)
+    if not cc or not channelReady or not IsInRaid() or InCombatLockdown() then return end
+    local instance=LE_PARTY_CATEGORY_INSTANCE
+    local channel=instance and IsInRaid(instance) and "INSTANCE_CHAT" or "RAID"
+    pcall(C_ChatInfo.SendAddonMessage,prefix,message,channel)
+end
+local function updateCC()
+    if not cc then return end
+    local wanted=ccWanted()
+    if ccCheck then ccCheck:SetShown(not not mayEdit()); ccCheck:SetChecked(config().ccOnly==true) end
+    if not wanted or (not frame:IsShown() or not showPanel()) then
+        if ccTicker then ccTicker:Cancel();ccTicker=nil end
+        return
+    end
+    if channelReady and not InCombatLockdown() then cc.Query(sendCC,false) end
+    if not ccTicker and C_Timer and C_Timer.NewTicker then
+        ccTicker=C_Timer.NewTicker(10,function()
+            if not activeDrag and not geometryDrag then refresh() end
+        end)
+    end
+end
 local function validateSession(leader)
     local key = leader and leader.guid
     -- An unreadable roster inside an encounter is not a leadership change.
     if (key or not IsInRaid()) and key ~= knownLeader then
         knownLeader, incoming, incomingAuthor, pending, announced = key, nil, nil, {}, false
         generation = generation + 1
+        if cc then cc.Reset() end
     end
 end
 local function color(parent, layer, r, g, b, a)
@@ -499,6 +525,14 @@ refresh = function(message)
     end
     local canSave = mayEdit() and not InCombatLockdown() and not overCapacity and (count > 0 or cfg.geometry)
     if not canSave and saveDialog:IsShown() then saveDialog:Hide() end
+    updateCC()
+    if ccWanted() then
+        local shown={}
+        for _,entry in ipairs(entries) do
+            if cc.Allows(entry.row) then shown[#shown+1]=entry end
+        end
+        entries=shown
+    end
     local rowHeight = nameSize() + 9
     if #entries ~= rosterCount or previousRowHeight ~= rowHeight then
         rosterCount, previousRowHeight = #entries, rowHeight
@@ -523,6 +557,7 @@ refresh = function(message)
     share:SetEnabled(not not (ready and channelReady))
     status:SetText(message or (not IsInRaid() and not layout and ("Join a raid to assign the %d spots."):format(M.Capacity)
         or overCapacity and ("Preview only: reduce the roster to %d to edit."):format(limit)
+        or ccWanted() and #entries==0 and "Waiting for AoE CC confirmation from updated raid addons."
         or cfg.geometry and mayEdit() and not channelReady and "Raid sharing is unavailable on this client."
         or not complete and IsInRaid() and count > 0 and "Showing the current assignments; live roster is unavailable."
         or not complete and IsInRaid() and "The raid roster is not available right now."
@@ -1052,7 +1087,28 @@ local function installThirdSlider()
         value:SetText(("%d%%"):format(math.floor((1-otherOpacity())*100 + .5)))
     end
 end
+local function installCCCheckbox()
+    if not cc then return end
+    ccCheck=CreateFrame("CheckButton","NEToolsTwinFangsAOECC",panel,"UICheckButtonTemplate")
+    ccCheck:SetSize(22,22)
+    ccCheck:SetPoint("TOPLEFT",10,-249)
+    label(ccCheck,"GameFontHighlightSmall","LEFT",ccCheck,"RIGHT",3,0,"AoE CC only")
+    ccCheck:SetScript("OnClick",function(self)
+        if not mayEdit() then return end
+        config().ccOnly=not not self:GetChecked()
+        if channelReady and config().ccOnly and not InCombatLockdown() then cc.Query(sendCC,true) end
+        refresh()
+    end)
+    ccCheck:SetScript("OnEnter",function(self)
+        GameTooltip:SetOwner(self,"ANCHOR_RIGHT")
+        GameTooltip:SetText("AoE CC only")
+        GameTooltip:AddLine("Filters the roster, not the map. Other raiders need an updated NE Tools to confirm their current spells.",1,1,1,true)
+        GameTooltip:Show()
+    end)
+    ccCheck:SetScript("OnLeave",function() GameTooltip:Hide() end)
+end
 local function installActionButtons()
+    installCCCheckbox()
     save = button(panel, "Save Layout", 10, 0, 104, saveLayout)
     save:ClearAllPoints()
     save:SetPoint("TOPLEFT", 10, -188)
@@ -1251,6 +1307,7 @@ for _, event in ipairs({"PLAYER_LOGIN", "GROUP_ROSTER_UPDATE", "PLAYER_ENTERING_
     "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED",
     "CHAT_MSG_ADDON"}) do events:RegisterEvent(event) end
 if cfg.geometry then events:RegisterEvent("MODIFIER_STATE_CHANGED") end
+if cc then events:RegisterEvent("SPELLS_CHANGED") end
 events:SetScript("OnEvent", function(_, event, p, message, channel, sender)
     if event == "PLAYER_LOGIN" then
         local db = config()
@@ -1277,6 +1334,14 @@ events:SetScript("OnEvent", function(_, event, p, message, channel, sender)
         validateSession(leader)
         if #rows > limit or (not cfg.geometry and (not complete or not leader)) then return end
         local publisher, senderKey = nil, normalized(sender)
+        if cc then
+            local report
+            for _,row in ipairs(rows) do
+                if not row.own and normalized(row.name)==senderKey then report=row;break end
+            end
+            local handled,changed=cc.Incoming(message,report,canAssign(report),ccWanted(),sendCC)
+            if handled then if changed and not activeDrag and not geometryDrag then refresh() end;return end
+        end
         for _, row in ipairs(rows) do
             if canAssign(row) and not row.own and normalized(row.name) == senderKey then
                 publisher = row
@@ -1319,6 +1384,8 @@ events:SetScript("OnEvent", function(_, event, p, message, channel, sender)
         end
         announced = true
         refresh(mayEdit() and ("Layout updated by " .. incomingAuthor .. ". Your unsent moves are kept.") or nil)
+    elseif event == "SPELLS_CHANGED" then
+        if frame and frame:IsShown() and not activeDrag and not geometryDrag then refresh() end
     elseif event == "MODIFIER_STATE_CHANGED" then
         if (p == "LSHIFT" or p == "RSHIFT") and frame and frame:IsShown() and not activeDrag then refresh() end
     elseif event == "UI_SCALE_CHANGED" or event == "DISPLAY_SIZE_CHANGED" then
