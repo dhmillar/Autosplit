@@ -538,4 +538,36 @@ end
 
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")
-events:SetScript("OnEvent", CreateMinimap)
+local settingsCategory
+local function RegisterSettings()
+    if settingsCategory or not Settings or not Settings.RegisterCanvasLayoutCategory
+        or not Settings.RegisterAddOnCategory then return end
+    local panel=CreateFrame("Frame","NEToolsSettingsPanel")
+    local title=panel:CreateFontString(nil,"ARTWORK","GameFontNormalLarge")
+    title:SetPoint("TOPLEFT",24,-26)
+    title:SetText("NE Tools")
+    local description=panel:CreateFontString(nil,"ARTWORK","GameFontHighlight")
+    description:SetPoint("TOPLEFT",title,"BOTTOMLEFT",0,-12)
+    description:SetText("Open NE Tools to manage settings, item splitting and raid maps.")
+    local function launchButton(label,x,section)
+        local launch=CreateFrame("Button",nil,panel,"UIPanelButtonTemplate")
+        launch:SetSize(152,28)
+        launch:SetPoint("TOPLEFT",description,"BOTTOMLEFT",x,-22)
+        launch:SetText(label)
+        launch:SetScript("OnClick",function()
+            if SettingsPanel and HideUIPanel then HideUIPanel(SettingsPanel) end
+            CreateWindow()
+            SelectSection(section)
+            window:Show()
+        end)
+        return launch
+    end
+    panel.openGeneral=launchButton("Open NE Tools",0,"general")
+    panel.openRaid=launchButton("Open Raid Tools",166,"raid")
+    settingsCategory=Settings.RegisterCanvasLayoutCategory(panel,"NE Tools")
+    Settings.RegisterAddOnCategory(settingsCategory)
+end
+events:SetScript("OnEvent", function()
+    RegisterSettings()
+    CreateMinimap()
+end)

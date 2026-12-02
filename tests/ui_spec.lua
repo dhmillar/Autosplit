@@ -311,8 +311,16 @@ for _, method in ipairs({"SetBackdrop","SetBackdropColor","SetBackdropBorderColo
     Frame[method] = function() end
 end
 UIParent.width = 1180
+local settingsCount, settingsEntry = 0, nil
+Settings={
+    RegisterCanvasLayoutCategory=function(panel,name) return {panel=panel,name=name} end,
+    RegisterAddOnCategory=function(entry) settingsCount=settingsCount+1;settingsEntry=entry end,
+}
 assert(loadfile("RaidWindow.lua"))("Autosplit", addon)
 Event("PLAYER_LOGIN")
+Event("PLAYER_LOGIN")
+assert(settingsCount==1 and settingsEntry.name=="NE Tools")
+assert(settingsEntry.panel==NEToolsSettingsPanel)
 local raidTests = 0
 local function raidTest(name, fn) fn(); raidTests = raidTests + 1; print("PASS " .. name) end
 LE_GAME_ERR_TRADE_COMPLETE, ERR_TRADE_COMPLETE = 100, "Trade complete."
@@ -373,6 +381,16 @@ raidTest("minimap click opens General, even from Autosplit", function()
     AutosplitMinimapButton:Fire("OnClick"); eq(window:IsShown(), true)
     eq(window.generalPanel:IsShown(), true)
     window.autosplitTab:Fire("OnClick")
+end)
+raidTest("WoW Options AddOns entry opens General and Raid Tools", function()
+    local p=settingsEntry.panel
+    eq(p.openGeneral:GetText(),"Open NE Tools")
+    eq(p.openRaid:GetText(),"Open Raid Tools")
+    p.openGeneral:Fire("OnClick")
+    assert(AutosplitMainWindow:IsShown())
+    eq(AutosplitMainWindow.section,"general")
+    p.openRaid:Fire("OnClick")
+    eq(AutosplitMainWindow.section,"raid")
 end)
 raidTest("Raid Tools has its own category and map controls", function()
     local w = AutosplitMainWindow
