@@ -87,4 +87,24 @@ Arena and boss artwork: World of Warcraft (Blizzard Entertainment). The arena im
 
 ## Twin Fangs Map
 
-Open **Raid Tools → Twin Fangs Map** or type /ne twinfangs. Leaders and assistants can drag raid members onto five numbered circles under Edit. Use Edit Circles or hold Shift while dragging a circle to move the spot itself. Saved layouts and raid sharing include the circle positions. Share / Update works outside Edit mode for raid leaders and assistants. Circle Scale adjusts only the local preview; assignments are placed manually and are never cleared by roster changes. Twin Fangs layouts and sharing are separate from Sszorak. The optional AoE CC only checkbox filters the sidebar using learned spell information reported by updated NE Tools clients. It never hides or changes assigned spots on the map.
+Open **Raid Tools → Twin Fangs Map** or type /ne twinfangs. Leaders and assistants can drag raid members onto five numbered circles under Edit. Use Edit Circles or hold Shift while dragging a circle to move the spot itself. Saved layouts and raid sharing include the circle positions. Share / Update works outside Edit mode for raid leaders and assistants. Circle Scale adjusts only the local preview; assignments are placed manually and are never cleared by roster changes. Twin Fangs layouts and sharing are separate from Sszorak. The optional **AoE stun only** checkbox filters the sidebar using learned spells reported by NE Tools 1.2.35 or later. It never hides or changes assigned spots on the map.
+
+### Twin Fangs spell audit (Retail Midnight 12.1.5)
+
+The filter checks the current build for a learned PvE multi-target stun. It does not check cooldowns, range, boss immunity, or whether a player has actually used the spell.
+
+| Class | Qualifying abilities |
+| --- | --- |
+| Warrior | Shockwave; Storm Bolt with Storm Bolts (Mountain Thane) |
+| Warlock | Shadowfury; Summon Infernal's landing impact (Destruction) |
+| Monk | Leg Sweep |
+| Shaman | Capacitor Totem, including Enhancement when learned |
+| Demon Hunter | Chaos Nova; Void Nova (Devourer); the active Metamorphosis landing (Havoc) |
+| Death Knight | Frostwyrm's Fury (Frost) |
+| Hunter | Binding Shot (tether must trigger) |
+| Evoker | Deep Breath or Breath of Eons with Terror of the Skies |
+| Any eligible class | Tauren War Stomp; Highmountain Tauren Bull Rush |
+
+Priest fears, Rogue Blind, Druid Roar and roots, Mage disorients/roots, and Paladin Blinding Light are not stuns. Retribution Wake of Ashes stuns demons and undead only and is not a general Twin Fangs stun. A racially granted stun can still qualify a character on any eligible class. Single-target stuns and PvP-only variants do not count.
+
+Game references: [Blizzard Midnight class notes](https://worldofwarcraft.blizzard.com/en-us/news/24244455/), [Blizzard Mountain Thane talent overview](https://worldofwarcraft.blizzard.com/en-us/news/24038519), [Blizzard racial overview](https://worldofwarcraft.blizzard.com/en-gb/news/21498532/pre-purchase-battle-for-azeroth-now). Client spell records: [Frostwyrm's Fury 279302](https://www.wowhead.com/ptr-2/spell=279302/frostwyrms-fury), [Infernal 1122](https://www.wowhead.com/spell=1122/summon-infernal), [Void Nova 1234195](https://www.wowhead.com/spell=1234195/void-nova), [Metamorphosis 191427](https://www.wowhead.com/ptr-2/spell=191427/metamorphosis), [Terror of the Skies 371032](https://www.wowhead.com/ptr-2/spell=371032/terror-of-the-skies), [Bull Rush stun effect 255723](https://www.wowhead.com/spell=255723/bull-rush).

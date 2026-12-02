@@ -8,7 +8,7 @@ local frameKey, eventKey = cfg.frameKey or "NEToolsSszorak", cfg.eventKey or "SS
 local storageKey = cfg.storageKey or "Sszorak"
 local limit = cfg.rosterLimit or M.Capacity
 local geometry, geometryMode, geometryButton, geometryDrag
-local cc, ccCheck, ccCandidates, ccTicker = cfg.ccFilter
+local cc, ccCheck, ccTicker = cfg.ccFilter
 local handles, geometryTouched = {}, false
 local frame, canvas, slider, sizeText, status, unlock, save, share
 local header, panel, panelToggle, editButton, rosterScroll, rosterContent, ghost, nameValue, refresh, layoutWindow
@@ -153,13 +153,7 @@ local function roster()
             local rankUnit = own and "player" or unit
             if nativeRank ~= 2 and public(UnitIsGroupLeader(rankUnit),"boolean") == true then nativeRank = 2
             elseif not nativeRank and UnitIsGroupAssistant and public(UnitIsGroupAssistant(rankUnit),"boolean") == true then nativeRank = 1 end
-            class = public(class, "string")
-            local race
-            if cc then
-                if not class and UnitClass then local _, token = UnitClass(unit); class=public(token,"string") end
-                if UnitRace then local _, token = UnitRace(unit); race=public(token,"string") end
-            end
-            local row = {guid = guid, name = name, class = class, race = race,
+            local row = {guid = guid, name = name, class = public(class, "string"),
                 rank = nativeRank, own = own}
             seen[guid] = true
             rows[#rows + 1] = row
@@ -211,11 +205,7 @@ end
 local function updateCC()
     if not cc then return end
     local wanted=ccWanted()
-    if ccCheck then
-        ccCheck:SetChecked(config().ccOnly==true)
-        ccCandidates:SetChecked(config().ccIncludePossible==true)
-        ccCandidates:SetShown(not not wanted)
-    end
+    if ccCheck then ccCheck:SetChecked(config().ccOnly==true) end
     if not wanted or (not frame:IsShown() or not showPanel()) then
         if ccTicker then ccTicker:Cancel();ccTicker=nil end
         return
@@ -543,7 +533,7 @@ refresh = function(message)
     if ccWanted() then
         local shown={}
         for _,entry in ipairs(entries) do
-            if cc.Allows(entry.row,config().ccIncludePossible) then shown[#shown+1]=entry end
+            if cc.Allows(entry.row) then shown[#shown+1]=entry end
         end
         entries=shown
     end
@@ -571,8 +561,7 @@ refresh = function(message)
     share:SetEnabled(not not (ready and channelReady))
     status:SetText(message or (not IsInRaid() and not layout and ("Join a raid to assign the %d spots."):format(M.Capacity)
         or overCapacity and ("Preview only: reduce the roster to %d to edit."):format(limit)
-        or ccWanted() and #entries==0 and (config().ccIncludePossible==true
-            and "No AoE CC candidates." or "No confirmed AoE CC yet. Include possible to see unverified talents.")
+        or ccWanted() and #entries==0 and "No verified AoE stuns. Other raiders need updated NE Tools."
         or cfg.geometry and mayEdit() and not channelReady and "Raid sharing is unavailable on this client."
         or not complete and IsInRaid() and count > 0 and "Showing the current assignments; live roster is unavailable."
         or not complete and IsInRaid() and "The raid roster is not available right now."
@@ -826,8 +815,6 @@ layoutWindow = function()
     if ccCheck then
         ccCheck:ClearAllPoints()
         ccCheck:SetPoint("TOPLEFT",10,rosterAllowed and -249 or -221)
-        ccCandidates:ClearAllPoints()
-        ccCandidates:SetPoint("TOPLEFT",ccCheck,"BOTTOMLEFT",12,-1)
     end
     local sw = math.max(108, panelWidth - 24)
     status:SetWidth(panelWidth - 22)
@@ -845,9 +832,8 @@ layoutWindow = function()
     local mapTop = y + s * (miniHeight / 2 - 16)
     local rowsHigh = math.min(10,rosterCount) * (nameSize() + 9)
     local listTop = (cc and not rosterAllowed) and 253 or 284
-    if ccWanted() then listTop = listTop + 23 end
     local listOverhead = listTop + 33
-    local desiredH = showRoster and (listOverhead + rowsHigh) or (cc and (ccWanted() and 275 or 252) or 222)
+    local desiredH = showRoster and (listOverhead + rowsHigh) or (cc and 252 or 222)
     local panelTop = math.min(h - 5, math.max(math.min(desiredH + 5,398), mapTop))
     local panelH = math.min(desiredH, panelTop - 5)
     if layoutPicker then layoutPicker:SetHeight(math.min(247,panelH-12)) end
@@ -1119,7 +1105,7 @@ local function installCCCheckbox()
     ccCheck=CreateFrame("CheckButton","NEToolsTwinFangsAOECC",panel,"UICheckButtonTemplate")
     ccCheck:SetSize(22,22)
     ccCheck:SetPoint("TOPLEFT",10,-249)
-    label(ccCheck,"GameFontHighlightSmall","LEFT",ccCheck,"RIGHT",3,0,"AoE CC only")
+    label(ccCheck,"GameFontHighlightSmall","LEFT",ccCheck,"RIGHT",3,0,"AoE stun only")
     ccCheck:SetScript("OnClick",function(self)
         config().ccOnly=not not self:GetChecked()
         if mayEdit() and channelReady and config().ccOnly and not InCombatLockdown() then cc.Query(sendCC,true) end
@@ -1128,26 +1114,11 @@ local function installCCCheckbox()
     end)
     ccCheck:SetScript("OnEnter",function(self)
         GameTooltip:SetOwner(self,"ANCHOR_RIGHT")
-        GameTooltip:SetText("AoE CC only")
-        GameTooltip:AddLine("Shows only players whose current abilities are confirmed. Other players can be verified by NE Tools during a raid officer check. Circle assignments are never filtered.",1,1,1,true)
+        GameTooltip:SetText("AoE stun only")
+        GameTooltip:AddLine("Shows only learned PvE abilities that can stun multiple enemies. Other players need updated NE Tools to verify their talents. Circle assignments are never filtered.",1,1,1,true)
         GameTooltip:Show()
     end)
     ccCheck:SetScript("OnLeave",function() GameTooltip:Hide() end)
-    ccCandidates=CreateFrame("CheckButton","NEToolsTwinFangsAOECCPossible",panel,"UICheckButtonTemplate")
-    ccCandidates:SetSize(20,20)
-    label(ccCandidates,"GameFontHighlightSmall","LEFT",ccCandidates,"RIGHT",3,0,"Include possible")
-    ccCandidates:SetScript("OnClick",function(self)
-        config().ccIncludePossible=not not self:GetChecked()
-        refresh()
-    end)
-    ccCandidates:SetScript("OnEnter",function(self)
-        GameTooltip:SetOwner(self,"ANCHOR_RIGHT")
-        GameTooltip:SetText("Include possible")
-        GameTooltip:AddLine("Also show raiders whose class can learn AoE CC but whose current talents are unverified. Players who reported no AoE CC stay hidden.",1,1,1,true)
-        GameTooltip:Show()
-    end)
-    ccCandidates:SetScript("OnLeave",function() GameTooltip:Hide() end)
-    ccCandidates:Hide()
 end
 local function installActionButtons()
     installCCCheckbox()
