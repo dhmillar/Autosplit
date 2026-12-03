@@ -9,7 +9,7 @@ NE Tools (Night Eternal Tools, formerly Autosplit) breaks a stack into individua
 - **WowUp:** Select your World of Warcraft Retail client. Under **Get Addons > Install from URL**, paste https://github.com/dhmillar/NE-Tools.
 - **Manual:** Download the installable ZIP from [Releases](https://github.com/dhmillar/NE-Tools/releases/latest) and extract it into your Retail Interface/AddOns folder. Keep the Autosplit folder intact. Do not use GitHub's automatically generated source ZIP.
 
-For WoW Retail 12.1.5 (interface 120105). Supports Blizzard's bags and optional Baganator integration, not Classic or Forever. The source folder is named **NE Tools**. The release ZIP keeps the internal WoW addon ID **Autosplit** so WowUp upgrades the existing install and character settings stay in place.
+For WoW Retail 12.1.7 (interface 120107). Supports Blizzard's bags and optional Baganator integration, not Classic or Forever. The source folder is named **NE Tools**. The release ZIP keeps the internal WoW addon ID **Autosplit** so WowUp upgrades the existing install and character settings stay in place.
 
 Click the NE minimap button to open General, or use /ne, /netools, or /as to toggle the window. The General tab controls the minimap button; bags and raid giveaway are under Autosplit. Existing installs keep their settings and trade history. See the [user guide](NE%20Tools/README.md) for controls, safety checks and trade limitations.
 

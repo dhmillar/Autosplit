@@ -14,7 +14,7 @@ For a full split, the final item stays in the original slot. The default quantit
 
 ## Install
 
-Target: **WoW Retail 12.1.5**, interface **120105**. Supports Blizzard's combined and individual bags and Baganator's live inventory buttons. Classic and other inventory replacements are not qualified.
+Target: **WoW Retail 12.1.7**, interface **120107**. Supports Blizzard's combined and individual bags and Baganator's live inventory buttons. Classic and other inventory replacements are not qualified.
 
 Extract `dist/NE-Tools-1.2.24.zip` into your WoW Retail `Interface/AddOns` folder. The result must be:
 
