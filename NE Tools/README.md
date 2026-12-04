@@ -118,3 +118,5 @@ Drag the roster's lower-right corner to resize it. The expanded roster and minim
 Use the mouse wheel or scrollbar for the single continuous raid roster. Guild members with known presence show Online or Offline; a disconnected or ambiguous feed never invents an offline result. Verified names carry their realm automatically.
 
 Raid Roster settings: **Send** shares only the selected WoW character names with your guild through addon messages. Guildmates with Raid Roster enabled see a Yes/No popup naming the sender. Yes adds missing entries without replacing their roster. No or Escape closes the offer without saving anything. If a popup cannot open, recipients can review the offer in roster settings.
+
+Raid Roster settings: **History** shows who was seen online in the last seven local calendar days, including today. It tracks while Raid Roster is enabled, even if minimized. It cannot recover earlier days or logins while the game or addon was off, and does not record Discord attendance or total session duration.

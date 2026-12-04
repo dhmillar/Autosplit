@@ -833,9 +833,9 @@ w.rosterIconSize:SetValue(68);eq(r.width,68);eq(r.minimizedIcon.width,68)
 local before=reads
 roster[1][2]=false
 Event("GUILD_ROSTER_UPDATE")
-eq(reads,before)
+assert(reads>before,"minimized roster must collect history")
 r.minimizedIcon:Fire("OnClick")
-eq(req,2)
+eq(req,1)
 eq(r.details.rows[1].rosterStatus:GetText(),"Offline")
 eq(#NEToolsRosterDB.guilds["club:390"].members,2)
 roster[1][2]=true;Event("GUILD_ROSTER_UPDATE")
@@ -1106,6 +1106,43 @@ r.details.invite:Fire("OnClick")
 assert(not popup);eq(#inviteCalls,3)
 cache.members=stored;C_Club.GetClubMembers=split;C_Timer.After=oldAfter
 print("PASS explicit invite confirmation, online-only roster, solo bootstrap, conversion, duplicates and group guards")
+-- Local-day history uses observed exact roster names, not inferred logins.
+local historyTime=os.time({year=2026,month=12,day=5,hour=0,min=1,sec=0})
+local priorTime=time
+time=function(parts) if parts then return os.time(parts) end return historyTime end
+GetServerTime=function() return historyTime end
+C_Club.GetClubMembers=nil
+count,inRaid=0,false
+cache.history={["2026-11-28"]={ancient={name="Ancient-Home"}}}
+cache.historyPrunedOn=nil
+cache.members={"Alpha-Home","Beta-Other","Gamma-Home","Other-Home"}
+r.details.minimize:Fire("OnClick")
+Event("GUILD_ROSTER_UPDATE")
+assert(cache.history["2026-12-05"]["alpha-home"])
+assert(cache.history["2026-12-05"]["other-home"])
+assert(not cache.history["2026-12-05"]["gamma-home"] and not cache.history["2026-12-05"]["beta-other"])
+assert(not cache.history["2026-11-28"])
+roster[1][2]=false
+historyTime=os.time({year=2026,month=12,day=6,hour=0,min=1,sec=0})
+tickers[#tickers].fn()
+assert(cache.history["2026-12-06"]["other-home"])
+assert(not cache.history["2026-12-06"]["alpha-home"])
+r.minimizedIcon:Fire("OnClick")
+if not r.options:IsShown() then r.details.gear:Fire("OnClick") end
+r.options.history:Fire("OnClick")
+eq(r.options.history:GetText(),"Back")
+assert(r.options.historyDate:GetText():find("Dec 06",1,true))
+eq(r.options.rows[1].rosterName:GetText(),"Other-Home")
+r.options.older:Fire("OnClick")
+eq(r.options.rows[1].rosterName:GetText(),"Alpha-Home")
+for i=1,5 do r.options.older:Fire("OnClick") end
+r.options.older:Fire("OnClick")
+assert(not r.options.older.enabled and r.options.hint:GetText()=="No online observations for this day")
+r.options.history:Fire("OnClick")
+assert(r.options.search:IsShown() and not r.options.historyDate:IsShown())
+cache.members=stored;time=priorTime;GetServerTime=nil
+print("PASS seven-day history, oldest-day retention, midnight rollover, minimized observation and offline exclusion")
+
 
 guildOn=false;Event("PLAYER_GUILD_UPDATE")
 assert(r.details.empty:IsShown())

@@ -8,6 +8,8 @@ local index, loaded, currentScope, active, scheduled, generation = {}, false, ni
 local offset, pickOffset, selected, filter = 1, 1, nil, ""
 local clockWatch,updateWatch
 local sizing=false
+local HISTORY_DAYS,HISTORY_LIMIT=7,200
+local historyOffset,lastHistoryDay,dayKeys,dayLabels=nil,nil,{},{}
 local SHARE_PREFIX="NEToolsRR1"
 local SHARE_POPUP="NETOOLS_RAID_ROSTER_OFFER"
 local SIDE_WIDTH=290
@@ -60,6 +62,25 @@ local function clock()
     if type(wall)=="table" and type(wall.wday)=="number" and type(wall.hour)=="number" and type(wall.min)=="number" then
         return epoch,wall
     end
+end
+local function historyCalendar(now,wall)
+    if not now or not wall or not wall.year or not wall.month or not wall.day then return end
+    local day=text(safe(date,"%Y-%m-%d",now))
+    if not day or not day:match("^%d%d%d%d%-%d%d%-%d%d$") then return end
+    if day~=lastHistoryDay then
+        dayKeys,dayLabels={},{}
+        for i=0,HISTORY_DAYS-1 do
+            -- Anchor at local noon so daylight-saving changes do not skip days.
+            local noon=safe(time,{year=wall.year,month=wall.month,day=wall.day-i,hour=12,min=0,sec=0})
+            if type(noon)=="number" and noon>0 then
+                dayKeys[i]=text(safe(date,"%Y-%m-%d",noon))
+                dayLabels[i]=text(safe(date,"%a, %b %d",noon))
+            end
+        end
+        dayKeys[0]=day
+        lastHistoryDay=day
+    end
+    return day
 end
 local function raidHours()
     local d=db()
@@ -614,7 +635,7 @@ render=function()
     local storage,scope,name=guildDB()
     if scope~=currentScope then
         index,loaded,currentScope,selected={},false,scope,nil
-        offset,pickOffset=1,1
+        offset,pickOffset,historyOffset=1,1,nil
     end
     local rows,choices,present={}, {}, {}
     local online,offline=0,0
@@ -644,12 +665,37 @@ render=function()
     offset=showList(panel,rows,offset)
     if pending and pending.scope~=scope then clearOffer(pending) end
     if not rail:IsShown() then return end
-    rail.search:SetShown(not pending)
-    rail.review:SetShown(pending and not preview or false)
-    rail.dismiss:SetShown(pending~=nil)
-    rail.send:SetShown(not preview)
-    rail.remove:SetShown(not preview)
-    rail.import:SetShown(preview==true)
+    local history=historyOffset~=nil
+    rail.history:SetText(history and "Back" or "History")
+    rail.older:SetShown(history)
+    rail.newer:SetShown(history)
+    rail.historyDate:SetShown(history)
+    rail.search:SetShown(not history and not pending)
+    rail.review:SetShown(not history and pending and not preview or false)
+    rail.dismiss:SetShown(not history and pending~=nil)
+    rail.send:SetShown(not history and not preview)
+    rail.remove:SetShown(not history and not preview)
+    rail.import:SetShown(not history and preview==true)
+    if history then
+        local key=dayKeys[historyOffset]
+        local day=key and storage and type(storage.history)=="table" and storage.history[key]
+        if type(day)=="table" then
+            for _,entry in pairs(day) do
+                if type(entry)=="table" and character(entry.name) then
+                    choices[#choices+1]={name=entry.name,status="Seen online",
+                        info={online=true,class=text(entry.class)}}
+                end
+            end
+        end
+        table.sort(choices,function(a,b)return a.name:lower()<b.name:lower() end)
+        rail.historyDate:SetText(dayLabels[historyOffset] or key or "Date unavailable")
+        Enabled(rail.older,historyOffset<HISTORY_DAYS-1)
+        Enabled(rail.newer,historyOffset>0)
+        rail.hint:SetText(#choices==0 and "No online observations for this day"
+            or ("%d seen online while the addon was running"):format(#choices))
+        pickOffset=showList(rail,choices,pickOffset,false)
+        return
+    end
     rail.hint:SetText(preview and ("Roster from "..pending.sender) or "Find a guild member and click to add")
     if preview then
         for _,display in ipairs(pending.names) do
@@ -673,7 +719,7 @@ render=function()
 end
 local function refresh()
     local storage,scope=guildDB()
-    if currentScope~=scope then selected=nil;offset,pickOffset=1,1 end
+    if currentScope~=scope then selected,historyOffset=nil,nil;offset,pickOffset=1,1 end
     currentScope=scope
     index,loaded=snapshot()
     if storage and loaded then
@@ -685,12 +731,36 @@ local function refresh()
             end
         end
     end
+    local now,wall=clock()
+    local day=historyCalendar(now,wall)
+    local seenToday,size
+    if storage and day then
+        if type(storage.history)~="table" then storage.history={} end
+        if storage.historyPrunedOn~=day and dayKeys[HISTORY_DAYS-1] then
+            for key in pairs(storage.history) do
+                if type(key)~="string" or key<dayKeys[HISTORY_DAYS-1] or key>day then
+                    storage.history[key]=nil
+                end
+            end
+            storage.historyPrunedOn=day
+        end
+        seenToday=type(storage.history[day])=="table" and storage.history[day] or {}
+        size=0
+        for _ in pairs(seenToday) do size=size+1 end
+    end
     local stamp=raidTime()
-    if storage and stamp then
-        if type(storage.lastSeen)~="table" then storage.lastSeen={} end
+    if storage and (stamp or seenToday) then
+        if stamp and type(storage.lastSeen)~="table" then storage.lastSeen={} end
         for _,name in ipairs(storage.members) do
             local r,_,confirmed=lookup(name)
-            if confirmed and r and r.known and r.online then storage.lastSeen[r.key]=stamp end
+            if confirmed and r and r.known and r.online then
+                if stamp then storage.lastSeen[r.key]=stamp end
+                if seenToday and r.key~=r.short and not seenToday[r.key] and size<HISTORY_LIMIT then
+                    seenToday[r.key]={name=r.name,class=r.class}
+                    storage.history[day]=seenToday
+                    size=size+1
+                end
+            end
         end
     end
     render()
@@ -729,12 +799,16 @@ updateWatch=function(resample)
     local visible=root and root:IsShown() and db().enabled
     local within=visible and raidTime()
     local previouslyActive=active
-    activate(visible and (not db().minimized or within~=nil) and true or false)
+    activate(visible and true or false)
     if not visible then
         if clockWatch then clockWatch:Cancel();clockWatch=nil end
         return
     end
-    if resample and active and previouslyActive and (within or not loaded) then refresh() end
+    if resample and active and previouslyActive then
+        local now=clock()
+        local day=now and text(safe(date,"%Y-%m-%d",now))
+        if within or not loaded or day and day~=lastHistoryDay then refresh() end
+    end
     if not clockWatch and C_Timer and C_Timer.NewTicker then
         clockWatch=C_Timer.NewTicker(30,function() updateWatch(true) end)
     end
@@ -886,7 +960,19 @@ local function make()
     -- one continuously scrolling, virtualized list.
     rail=CreateFrame("Frame",nil,root,"BackdropTemplate")
     rail:SetPoint("TOPLEFT",panel,"TOPRIGHT",0,0);rail:SetSize(SIDE_WIDTH,424);theme.Surface(rail,.063,.056,.044)
-    label(rail,15,12,-12,260,"Roster settings")
+    label(rail,15,12,-12,160,"Roster settings")
+    rail.history=theme.Button(rail,"History",202,-7,75,function()
+        if historyOffset==nil then historyOffset=0 else historyOffset=nil end
+        pickOffset=1;render()
+    end)
+    rail.older=theme.Button(rail,"<",12,-54,27,function()
+        if historyOffset and historyOffset<HISTORY_DAYS-1 then historyOffset=historyOffset+1;pickOffset=1;render() end
+    end)
+    rail.newer=theme.Button(rail,">",246,-54,27,function()
+        if historyOffset and historyOffset>0 then historyOffset=historyOffset-1;pickOffset=1;render() end
+    end)
+    rail.historyDate=label(rail,13,45,-62,194,"")
+    rail.historyDate:SetJustifyH("CENTER")
     rail.hint=label(rail,12,12,-36,260,"Find a guild member and click to add")
     local search=CreateFrame("EditBox",nil,rail,"InputBoxTemplate")
     search:SetPoint("TOPLEFT",14,-57);search:SetSize(264,23);search:SetAutoFocus(false);search:SetMaxLetters(70)
@@ -985,7 +1071,7 @@ function NE.SetRaidRosterEnabled(enabled)
     local d=db();d.enabled=enabled==true
     if d.enabled then d.minimized=false;NE.OpenRaidRoster()
     else
-        clearOffer(pending);assembly=nil
+        clearOffer(pending);assembly=nil;historyOffset=nil
         inviteOffer,inviteJob=nil,nil
         if StaticPopup_Hide then StaticPopup_Hide(INVITE_POPUP) end
         if root then root:Hide() end
