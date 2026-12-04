@@ -9,6 +9,8 @@ local offset, pickOffset, selected, filter = 1, 1, nil, ""
 local clockWatch,updateWatch
 local sizing=false
 local SHARE_PREFIX="NEToolsRR1"
+local SHARE_POPUP="NETOOLS_RAID_ROSTER_OFFER"
+local SIDE_WIDTH=290
 local shareReady,busy,serial,nextSend=false,false,0,0
 local pending,preview,assembly
 local clubEvents={CLUB_MEMBER_PRESENCE_UPDATED=true,CLUB_MEMBER_UPDATED=true,CLUB_MEMBERS_UPDATED=true,
@@ -298,6 +300,54 @@ local function showRow(b,r)
     b:SetBackdropColor(r.selected and .26 or .093,r.selected and .18 or .081,r.selected and .10 or .060,1)
 end
 local render
+local function clearOffer(offer)
+    if not offer or pending~=offer then return false end
+    pending,preview=nil,nil
+    pickOffset=1
+    if StaticPopup_Hide then StaticPopup_Hide(SHARE_POPUP) end
+    return true
+end
+local function acceptOffer(offer)
+    if not offer or offer~=pending or not NE.IsRaidRosterEnabled() then return end
+    local storage,scope=guildDB()
+    if not storage or offer.scope~=scope then
+        clearOffer(offer);render();return
+    end
+    local seen,additions={},{}
+    local function mark(display)
+        local key=character(display)
+        local info,_,confirmed=lookup(display)
+        if key then seen[key]=true end
+        if confirmed and info then seen[info.key]=true end
+    end
+    for _,display in ipairs(storage.members) do mark(display) end
+    for _,display in ipairs(offer.names) do
+        local key=character(display)
+        local info,_,confirmed=lookup(display)
+        if not seen[key] and not (confirmed and info and seen[info.key]) then
+            additions[#additions+1]=display;mark(display)
+        end
+    end
+    clearOffer(offer)
+    if #storage.members+#additions>LIMIT then
+        if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage("NE Tools Raid Roster: Not enough room. Your roster was not changed.") end
+        render();return
+    end
+    for _,display in ipairs(additions) do storage.members[#storage.members+1]=display end
+    if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage(("NE Tools Raid Roster: %d new names added."):format(#additions)) end
+    render()
+end
+if StaticPopupDialogs then
+    StaticPopupDialogs[SHARE_POPUP]={
+        text="%s sent you a Raid Roster (%s names).\n\nAccept and add missing names to your roster? Your existing names will stay.",
+        button1=YES or "Yes",
+        button2=NO or "No",
+        timeout=0,
+        hideOnEscape=true,
+        OnAccept=function(_,offer) acceptOffer(offer) end,
+        OnCancel=function(_,offer) if clearOffer(offer) then render() end end,
+    }
+end
 local function stamp()
     return safe(GetTime) or safe(GetServerTime) or 0
 end
@@ -370,7 +420,9 @@ local function receive(prefix,payload,channel,sender)
     a.next=i+1
     if i==n then
         assembly=nil;pending=a
-        notice(sender.." sent a roster. Open Raid Roster settings to review it.")
+        local popup=StaticPopup_Show and StaticPopupDialogs and
+            StaticPopup_Show(SHARE_POPUP,sender,tostring(#a.names),a)
+        if not popup then notice(sender.." sent a roster. Open Raid Roster settings to review it.") end
         render()
     end
 end
@@ -445,7 +497,7 @@ render=function()
     panel.empty:SetText(not storage and "Join a guild to build a roster." or not loaded and "Waiting for guild roster data..."
         or "Open the gear menu to add guild members.")
     offset=showList(panel,rows,offset)
-    if pending and pending.scope~=scope then pending,preview=nil,nil end
+    if pending and pending.scope~=scope then clearOffer(pending) end
     if not rail:IsShown() then return end
     rail.search:SetShown(not pending)
     rail.review:SetShown(pending and not preview or false)
@@ -570,7 +622,7 @@ local function anchor(mini,scale)
     root:SetPoint("TOPLEFT",UIParent,"TOPLEFT",x/scale,y/scale)
 end
 local function resizeContents(total,height)
-    local width=math.max(330,total-(rail:IsShown() and 298 or 8))
+    local width=math.max(330,total-(rail:IsShown() and SIDE_WIDTH or 0))
     panel:SetSize(width,height)
     rail:SetHeight(height)
     local function rowGeometry(container,parentWidth,start,footer)
@@ -581,7 +633,7 @@ local function resizeContents(total,height)
         end
     end
     rowGeometry(panel,width,72,14)
-    rowGeometry(rail,290,86,44)
+    rowGeometry(rail,SIDE_WIDTH,86,44)
     render()
     panel.summary:SetWidth(width-24)
     panel.empty:SetWidth(width-24)
@@ -597,7 +649,7 @@ local function layout()
     icon.rrPlate:SetSize(math.ceil(size*.66),math.ceil(size*.39))
     local font=STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
     icon.rrText:SetFont(font,math.max(9,math.floor(size*.34)),"OUTLINE")
-    local side=rail:IsShown() and 298 or 8
+    local side=rail:IsShown() and SIDE_WIDTH or 0
     local width=mini and size or math.max(330,math.min(710,remembered("panelWidth") or 356))+side
     local height=mini and size or math.max(397,math.min(680,remembered("panelHeight") or 424))
     root:SetResizable(not mini);root.grip:SetShown(not mini)
@@ -679,7 +731,7 @@ local function make()
     -- No page controls or footer text: mouse wheel and scrollbar share
     -- one continuously scrolling, virtualized list.
     rail=CreateFrame("Frame",nil,root,"BackdropTemplate")
-    rail:SetPoint("TOPLEFT",364,0);rail:SetSize(290,424);theme.Surface(rail,.063,.056,.044)
+    rail:SetPoint("TOPLEFT",panel,"TOPRIGHT",0,0);rail:SetSize(SIDE_WIDTH,424);theme.Surface(rail,.063,.056,.044)
     label(rail,15,12,-12,260,"Roster settings")
     rail.hint=label(rail,12,12,-36,260,"Find a guild member and click to add")
     local search=CreateFrame("EditBox",nil,rail,"InputBoxTemplate")
@@ -727,33 +779,10 @@ local function make()
         if pending then preview=true;pickOffset=1;render() end
     end)
     rail.dismiss=theme.Button(rail,"Dismiss",180,-55,90,function()
-        pending,preview=nil,nil;pickOffset=1;render()
+        if clearOffer(pending) then render() end
     end)
     rail.import=theme.Button(rail,"Add missing names",0,0,163,function()
-        local storage,scope=guildDB()
-        if not preview or not pending or not storage or pending.scope~=scope then return end
-        local seen,added={},0
-        local function mark(display)
-            local key=character(display)
-            local info,_,confirmed=lookup(display)
-            if key then seen[key]=true end
-            if confirmed and info then seen[info.key]=true end
-        end
-        for _,display in ipairs(storage.members) do mark(display) end
-        local additions={}
-        for _,display in ipairs(pending.names) do
-            local key=character(display)
-            local info,_,confirmed=lookup(display)
-            if not seen[key] and not (confirmed and info and seen[info.key]) then
-                additions[#additions+1]=display;mark(display)
-            end
-        end
-        if #storage.members+#additions>LIMIT then
-            notice("Not enough room. Your roster was not changed.");return
-        end
-        for _,display in ipairs(additions) do storage.members[#storage.members+1]=display;added=added+1 end
-        pending,preview=nil,nil;pickOffset=1;render()
-        notice(("%d new names added."):format(added))
+        if preview then acceptOffer(pending) end
     end)
     rail.import:ClearAllPoints();rail.import:SetPoint("BOTTOMLEFT",12,9)
     icon=theme.Button(root,"",0,0,44,function() collapse(false) end)
@@ -783,7 +812,7 @@ local function make()
     grip:SetScript("OnMouseUp",function(_,button)
         if button~="LeftButton" or not sizing then return end
         root:StopMovingOrSizing();sizing=false
-        db().panelWidth=root:GetWidth()-(rail:IsShown() and 298 or 8)
+        db().panelWidth=root:GetWidth()-(rail:IsShown() and SIDE_WIDTH or 0)
         db().panelHeight=root:GetHeight()
         memoPosition(false);layout()
     end)
@@ -802,7 +831,7 @@ function NE.SetRaidRosterEnabled(enabled)
     local d=db();d.enabled=enabled==true
     if d.enabled then d.minimized=false;NE.OpenRaidRoster()
     else
-        pending,preview,assembly=nil,nil,nil
+        clearOffer(pending);assembly=nil
         if root then root:Hide() end
     end
 end

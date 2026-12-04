@@ -789,6 +789,15 @@ C_ChatInfo={
         packets[#packets+1]={prefix,body,dist};return true
     end,
 }
+local popup,blockedPopup
+StaticPopupDialogs={}
+function StaticPopup_Show(key,sender,count,data)
+    if blockedPopup then return end
+    local d=assert(StaticPopupDialogs[key])
+    popup={key=key,data=data,body=d.text:format(sender,count),dialog=d}
+    return popup
+end
+function StaticPopup_Hide(key) if popup and popup.key==key then popup=nil end end
 assert(loadfile("RaidRoster.lua"))("Autosplit",addon)
 Event("PLAYER_LOGIN")
 local w=AutosplitMainWindow
@@ -801,14 +810,14 @@ w.rosterEnabled:SetChecked(true);w.rosterEnabled:Fire("OnClick")
 local r=assert(NEToolsRaidRosterWindow)
 assert(r:IsShown() and not r.options:IsShown() and not r.minimizedIcon:IsShown())
 eq(req,1)
-eq(r.width,364)
+eq(r.width,356)
 eq(#NEToolsRosterDB.guilds["club:390"].members,3)
 eq(r.details.rows[1].rosterName:GetText(),"Alpha-Home")
 eq(r.details.rows[1].rosterName.color[1],.25)
 eq(r.details.rows[1].rosterStatus:GetText(),"Online")
 eq(r.details.rows[2].rosterStatus:GetText(),"Offline")
 eq(r.details.rows[3].rosterStatus:GetText(),"Offline") -- mobile only
-r.details.gear:Fire("OnClick");assert(r.options:IsShown());eq(r.width,654)
+r.details.gear:Fire("OnClick");assert(r.options:IsShown());eq(r.width,646)
 r.details.rows[2]:Fire("OnClick");r.options.remove:Fire("OnClick")
 eq(#NEToolsRosterDB.guilds["club:390"].members,2)
 r.options.search:SetText("bet");eq(r.options.rows[1].rosterName:GetText(),"Beta-Other")
@@ -830,7 +839,7 @@ eq(r.details.rows[1].rosterStatus:GetText(),"Offline")
 eq(#NEToolsRosterDB.guilds["club:390"].members,2)
 roster[1][2]=true;Event("GUILD_ROSTER_UPDATE")
 eq(r.details.rows[1].rosterStatus:GetText(),"Online")
-w.rosterIconSize:SetValue(51);eq(r.width,654) -- icon only
+w.rosterIconSize:SetValue(51);eq(r.width,646) -- icon only
 local original=GetNumGuildMembers
 function GetNumGuildMembers() return 0 end
 Event("GUILD_ROSTER_UPDATE")
@@ -937,10 +946,15 @@ GetNumGuildMembers=priorRosterCount
 r.left,r.top=210,620
 r.grip:Fire("OnMouseDown","LeftButton")
 eq(r.startedSizing,"BOTTOMRIGHT")
-r:SetSize(810,545);r:Fire("OnSizeChanged",810,545)
+r:SetSize(802,545);r:Fire("OnSizeChanged",802,545)
 r.grip:Fire("OnMouseUp","LeftButton")
 eq(NEToolsRosterDB.panelWidth,512);eq(NEToolsRosterDB.panelHeight,545)
 eq(r.details.width,512)
+eq(r.options.anchor[1],"TOPLEFT");eq(r.options.anchor[2],r.details)
+eq(r.options.anchor[3],"TOPRIGHT");eq(r.options.anchor[4],0);eq(r.options.anchor[5],0)
+eq(r.details.width+r.options.width,r.width)
+r.details.gear:Fire("OnClick");eq(r.width,512);eq(r.details.width,512)
+r.details.gear:Fire("OnClick");eq(r.width,802);eq(r.details.width,512)
 r.details.minimize:Fire("OnClick")
 assert(not r.grip:IsShown() and not r.resizable)
 r.left,r.top=335,440;r.minimizedIcon:Fire("OnDragStop")
@@ -948,7 +962,7 @@ local savedIconX=NEToolsRosterDB.iconX
 assert(savedIconX~=NEToolsRosterDB.panelX)
 r.minimizedIcon:Fire("OnClick")
 assert(r.grip:IsShown() and r.resizable)
-eq(r.width,810);eq(r.height,545);eq(r.anchor[4],210)
+eq(r.width,802);eq(r.height,545);eq(r.anchor[4],210)
 eq(NEToolsRosterDB.iconX,savedIconX)
 assert(not r.details.prev and not r.details.next and not r.details.page and not r.details.seenLegend)
 local originalMembers=cache.members
@@ -971,7 +985,7 @@ assert(r:IsShown() and r.minimizedIcon:IsShown(),"enabled RR cannot go missing")
 Event("PLAYER_ENTERING_WORLD")
 assert(r:IsShown() and r.minimizedIcon:IsShown(),"zone transition must preserve minimized state")
 r.minimizedIcon:Fire("OnClick")
-eq(r.width,810);eq(r.height,545);eq(r.anchor[4],210)
+eq(r.width,802);eq(r.height,545);eq(r.anchor[4],210)
 -- Share round-trip via UI and guild addon events, without actual network use.
 C_Timer.After=function(_,fn) fn() end
 function UnitFullName(unit) if unit=="player" then return "Self","Home" end end
@@ -1001,14 +1015,32 @@ assert(not r.options.review:IsShown())
 Receive(packets[1],"Other-Home")
 assert(not r.options.review:IsShown())
 for i=2,#packets do Receive(packets[i],"Other-Home") end
-assert(r.options.review:IsShown())
+assert(r.options.review:IsShown() and popup)
+eq(popup.dialog.button1,"Yes");eq(popup.dialog.button2,"No")
+assert(popup.body:find("Other-Home",1,true) and popup.body:find("24 names",1,true))
 eq(#cache.members,2)
+local denied=popup
+denied.dialog.OnCancel(nil,denied.data)
+assert(not popup and not r.options.review:IsShown())
+eq(#cache.members,2);eq(cache.members[1],"RosterA-Home");eq(cache.members[2],"Keepme-Home")
+denied.dialog.OnAccept(nil,denied.data)
+eq(#cache.members,2)
+for _,packet in ipairs(packets) do Receive(packet,"Second-Home") end
+assert(popup and popup.body:find("Second-Home",1,true))
+popup.dialog.OnAccept(nil,popup.data)
+assert(not popup)
+eq(#cache.members,25)
+blockedPopup=true
+Receive({"NEToolsRR1","43.1~1~1~Reviewme-Home","GUILD"},"Other-Home")
+assert(not popup and r.options.review:IsShown())
 r.options.review:Fire("OnClick")
 assert(r.options.import:IsShown())
-eq(r.options.rows[1].rosterName:GetText(),"RosterA-Home")
-eq(#cache.members,2)
-r.options.import:Fire("OnClick")
+eq(r.options.rows[1].rosterName:GetText(),"Reviewme-Home")
 eq(#cache.members,25)
+r.options.import:Fire("OnClick")
+eq(cache.members[26],"Reviewme-Home")
+table.remove(cache.members)
+blockedPopup=false
 eq(cache.members[1],"RosterA-Home");eq(cache.members[2],"Keepme-Home")
 assert(not r.options.review:IsShown())
 Receive({"NEToolsRR1","44.1~1~1~Nope,,Other","GUILD"},"Other-Home")
