@@ -772,6 +772,9 @@ function Frame:SetWordWrap(flag) self.wordWrap=flag end
 function Frame:SetResizable(flag) self.resizable=flag end
 function Frame:SetResizeBounds(w,h,maxW,maxH) self.bounds={w,h,maxW,maxH} end
 function Frame:StartSizing(point) self.startedSizing=point end
+function Frame:SetOrientation(o) self.orientation=o end
+function Frame:SetThumbTexture() self.thumb=self:CreateTexture() end
+function Frame:GetThumbTexture() return self.thumb end
 function Frame:GetEffectiveScale() return self.scale or 1 end
 function Frame:GetLeft() return self.left or 0 end
 function Frame:GetTop() return self.top or 740 end
@@ -821,7 +824,7 @@ w.rosterIconSize:SetValue(51);eq(r.width,654) -- icon only
 local original=GetNumGuildMembers
 function GetNumGuildMembers() return 0 end
 Event("GUILD_ROSTER_UPDATE")
-eq(r.details.rows[1].rosterStatus:GetText(),"Unknown")
+eq(r.details.rows[1].rosterStatus:GetText(),"")
 GetNumGuildMembers=original
 club=nil;Event("GUILD_ROSTER_UPDATE");eq(#NEToolsRosterDB.guilds["club:390"].members,2)
 local stamp,weekday,hour,minute=200001,5,20,14
@@ -851,7 +854,7 @@ roster[1][2]=false
 stamp,minute=200003,16;Event("GUILD_ROSTER_UPDATE") -- still observes while collapsed
 eq(cache.lastSeen["alpha-home"],200002)
 r.minimizedIcon:Fire("OnClick")
-eq(r.details.rows[1].rosterStatus:GetText(),"8:15 PM")
+eq(r.details.rows[1].rosterStatus:GetText(),"Offline  8:15 PM")
 stamp,hour,minute=200006,22,30;roster[1][2]=true;Event("GUILD_ROSTER_UPDATE")
 eq(cache.lastSeen["alpha-home"],200002) -- end excluded
 w.rosterRaidStart:SetText("11:00 PM");w.rosterRaidEnd:SetText("1:00 AM");w.rosterRaidSave:Fire("OnClick")
@@ -868,8 +871,8 @@ local priorRosterCount=GetNumGuildMembers
 function GetNumGuildMembers()return #roster+1 end
 roster[1][2]=true
 Event("GUILD_ROSTER_UPDATE")
-eq(r.details.rows[1].rosterStatus:GetText(),"Online match")
-assert(r.details.summary:GetText():find("1 matches",1,true))
+eq(r.details.rows[1].rosterStatus:GetText(),"Online")
+assert(r.details.summary:GetText():find("1 online",1,true))
 Enum.ClubMemberPresence={Online=1,Offline=2,Away=3,Busy=4,OnlineMobile=5}
 local clubIDs={101,102,103}
 C_Club.GetClubMembers=function(id) eq(id,390);return clubIDs end
@@ -892,9 +895,33 @@ eq(r.details.rows[1].rosterName.color[1],.25)
 eq(r.details.rows[2].rosterStatus:GetText(),"Offline")
 eq(r.details.rows[1].rosterName.wordWrap,false)
 clubIDs={101,102,103,104};clubEvent()
-eq(r.details.rows[1].rosterStatus:GetText(),"Ambiguous")
+-- The seed already resolved on the complete earlier snapshot. A guest on
+-- another realm cannot take over that persisted choice.
+eq(cache.members[1],"Alpha-Home")
+eq(r.details.rows[1].rosterStatus:GetText(),"Online")
+cache.members[1]="Alpha";clubEvent()
+eq(r.details.rows[1].rosterStatus:GetText(),"")
+assert(r.details.rows[1].row.detail:find("More than one realm",1,true))
 clubIDs={101,102,103};clubEvent()
 eq(r.details.rows[1].rosterStatus:GetText(),"Online")
+eq(cache.members[1],"Alpha-Home")
+-- A same-guild, explicitly connected live raid unit can corroborate a
+-- cold guild/Communities feed while an unrelated raid member cannot.
+local priorFull,priorGuild,priorConnection,priorClass,priorGUID=UnitFullName,UnitIsInMyGuild,UnitIsConnected,UnitClass,UnitGUID
+local priorNum=GetNumGroupMembers
+clubIDs={};function GetNumGuildMembers() return 0 end
+function GetNumGroupMembers() return 2 end
+function UnitFullName(u) if u=="raid1" then return "Alpha","Home" elseif u=="raid2" then return "Gamma","Home" end end
+function UnitIsInMyGuild(u) return u=="raid1" end
+function UnitIsConnected(u) return u=="raid1" or u=="raid2" end
+function UnitClass() return "Mage","MAGE" end
+function UnitGUID(u) return u=="raid1" and "Player-alpha" or "Player-other" end
+Event("GROUP_ROSTER_UPDATE")
+eq(r.details.rows[1].rosterStatus:GetText(),"Online")
+eq(r.details.rows[2].rosterStatus:GetText(),"")
+GetNumGroupMembers=priorNum
+UnitFullName,UnitIsInMyGuild,UnitIsConnected,UnitClass,UnitGUID=priorFull,priorGuild,priorConnection,priorClass,priorGUID
+clubIDs={101,102,103};clubEvent()
 GetNumGuildMembers=priorRosterCount
 -- Drag the bottom-right corner, then move the minimized icon away.
 r.left,r.top=210,620
@@ -913,6 +940,21 @@ r.minimizedIcon:Fire("OnClick")
 assert(r.grip:IsShown() and r.resizable)
 eq(r.width,810);eq(r.height,545);eq(r.anchor[4],210)
 eq(NEToolsRosterDB.iconX,savedIconX)
+assert(not r.details.prev and not r.details.next and not r.details.page and not r.details.seenLegend)
+local originalMembers=cache.members
+local newMembers={}
+for i=1,24 do newMembers[i]="Roster"..string.char(64+i).."-Home" end
+cache.members=newMembers
+Event("GUILD_ROSTER_UPDATE")
+eq(r.details.rows[1].rosterName:GetText(),"RosterA-Home")
+assert(r.details.scroll:IsShown() and r.details.visibleRows>12)
+r.details:Fire("OnMouseWheel",-1)
+eq(r.details.rows[1].rosterName:GetText(),"RosterC-Home")
+r.details.scroll:SetValue(5)
+eq(r.details.rows[1].rosterName:GetText(),"RosterE-Home")
+cache.members=originalMembers
+Event("GUILD_ROSTER_UPDATE")
+eq(r.details.scroll.value,1)
 for _,name in ipairs(UISpecialFrames) do assert(name~="NEToolsRaidRosterWindow") end
 r:Hide()
 assert(r:IsShown() and r.minimizedIcon:IsShown(),"enabled RR cannot go missing")
