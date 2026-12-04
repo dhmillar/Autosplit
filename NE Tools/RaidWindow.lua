@@ -48,6 +48,7 @@ local function Button(parent, text, x, y, width, callback)
     button:SetScript("OnEnable",function() caption:SetTextColor(.88,.79,.62) end)
     return button
 end
+Autosplit.RosterTheme={Text=Text,Font=Font,Surface=Surface,Button=Button,Icon=ICON}
 local function Page(root)
     local page = CreateFrame("Frame",nil,root,"BackdropTemplate")
     page:SetPoint("TOPLEFT",198,-86)
@@ -278,13 +279,23 @@ Autosplit.RefreshTwinFangsSettings = Autosplit.RefreshSszorakSettings
 local function RefreshSection()
     if window.section == "general" then RefreshGeneral()
     elseif window.section == "raid" then RefreshRaidTools()
+    elseif window.section == "roster" then
+        local enabled=Autosplit.IsRaidRosterEnabled and Autosplit.IsRaidRosterEnabled()
+        window.rosterEnabled:SetChecked(enabled==true)
+        window.rosterOpen:SetEnabled(enabled==true)
+        if Autosplit.GetRaidRosterIconSize then window.rosterIconSize:SetValue(Autosplit.GetRaidRosterIconSize()) end
+        if Autosplit.GetRaidRosterSchedule then
+            local days,from,to=Autosplit.GetRaidRosterSchedule()
+            for day,check in pairs(window.rosterRaidDays) do check:SetChecked(days[day]) end
+            window.rosterRaidStart:SetText(from);window.rosterRaidEnd:SetText(to)
+        end
     else Autosplit.RefreshWindow() end
 end
 local function SelectSection(section)
     if window.section == section then return end
     if window.section == "autosplit" then window.quantity:ClearFocus() end
     window.section = section
-    for _, id in ipairs({"general","autosplit","raid"}) do
+    for _, id in ipairs({"general","autosplit","raid","roster"}) do
         window.pages[id]:SetShown(id == section)
         window.tabs[id]:SetSelected(id == section)
     end
@@ -324,11 +335,67 @@ local function CreateWindow()
     window.generalTab = RailButton(rail,"General",-38,function() SelectSection("general") end)
     window.autosplitTab = RailButton(rail,"Autosplit",-87,function() SelectSection("autosplit") end)
     window.raidTab = RailButton(rail,"Raid Tools",-136,function() SelectSection("raid") end)
-    window.tabs = {general=window.generalTab, autosplit=window.autosplitTab, raid=window.raidTab}
+    window.rosterTab = RailButton(rail,"Raid Roster",-185,function() SelectSection("roster") end)
+    window.tabs = {general=window.generalTab, autosplit=window.autosplitTab, raid=window.raidTab, roster=window.rosterTab}
 
-    local general, tools, panel = Page(window), Page(window), Page(window)
+    local general, tools, panel, roster = Page(window), Page(window), Page(window), Page(window)
     window.generalPanel, window.raidPanel, window.autosplitPanel = general, tools, panel
-    window.pages = {general=general, autosplit=panel, raid=tools}
+    window.pages = {general=general, autosplit=panel, raid=tools, roster=roster}
+    Font(Text(roster,"GameFontNormalLarge",18,-15,400,"Raid Roster"),20,.98,.88,.70)
+    Font(Text(roster,"GameFontHighlightSmall",19,-44,740,"Build a persistent list from your current guild. Online characters use their class colors."),13,.78,.72,.61)
+    local rosterCard=CreateFrame("Frame",nil,roster,"BackdropTemplate")
+    rosterCard:SetPoint("TOPLEFT",18,-76);rosterCard:SetSize(475,153);Surface(rosterCard,.11,.091,.063)
+    window.rosterEnabled=CreateFrame("CheckButton","NEToolsEnableRaidRosterList",rosterCard,"UICheckButtonTemplate")
+    window.rosterEnabled:SetPoint("TOPLEFT",13,-12)
+    Font(Text(rosterCard,"GameFontHighlight",45,-19,360,"Enable Raid Roster List"),15,.97,.86,.65)
+    window.rosterEnabled:SetScript("OnClick",function(self)
+        if Autosplit.SetRaidRosterEnabled then Autosplit.SetRaidRosterEnabled(self:GetChecked()) end
+        RefreshSection()
+    end)
+    window.rosterOpen=Button(rosterCard,"Open Raid Roster",15,-55,174,function()
+        if Autosplit.OpenRaidRoster then Autosplit.OpenRaidRoster() end
+    end)
+    local sizeLabel=Font(Text(rosterCard,"GameFontHighlight",15,-92,350,"RR Icon Size"),13,.88,.79,.62)
+    local size=CreateFrame("Slider","NEToolsRaidRosterIconSize",rosterCard,"OptionsSliderTemplate")
+    size:SetPoint("TOPLEFT",16,-116);size:SetSize(260,17)
+    size:SetMinMaxValues(24,80);size:SetValueStep(1);size:SetObeyStepOnDrag(true)
+    size:SetScript("OnValueChanged",function(_,value)
+        if not Autosplit.GetRaidRosterIconSize then return end
+        if value~=Autosplit.GetRaidRosterIconSize() then Autosplit.SetRaidRosterIconSize(value) end
+        sizeLabel:SetText(("RR Icon Size: %d px"):format(Autosplit.GetRaidRosterIconSize()))
+    end)
+    window.rosterIconSize=size
+    local schedule=CreateFrame("Frame",nil,roster,"BackdropTemplate")
+    schedule:SetPoint("TOPLEFT",18,-244);schedule:SetSize(560,181);Surface(schedule,.11,.091,.063)
+    Font(Text(schedule,"GameFontHighlight",15,-12,490,"Raid Hours"),16,.97,.86,.65)
+    Font(Text(schedule,"GameFontHighlightSmall",15,-36,520,"Uses your PC time. Offline raiders show when they were last seen during raid hours."),12,.79,.72,.63)
+    window.rosterRaidDays={}
+    for i,d in ipairs({{2,"Mon"},{3,"Tue"},{4,"Wed"},{5,"Thu"},{6,"Fri"},{7,"Sat"},{1,"Sun"}}) do
+        local x=12+(i-1)*74
+        local check=CreateFrame("CheckButton",nil,schedule,"UICheckButtonTemplate");check:SetPoint("TOPLEFT",x,-58)
+        Font(Text(schedule,"GameFontHighlight",x+28,-65,42,d[2]),12,.88,.79,.62)
+        window.rosterRaidDays[d[1]]=check
+    end
+    local function hour(label,x)
+        Font(Text(schedule,"GameFontHighlight",x,-103,80,label),12,.88,.79,.62)
+        local edit=CreateFrame("EditBox",nil,schedule,"InputBoxTemplate")
+        edit:SetPoint("TOPLEFT",x+37,-98);edit:SetSize(95,24);edit:SetMaxLetters(12);edit:SetAutoFocus(false)
+        edit:SetScript("OnEscapePressed",function(self) self:ClearFocus() end)
+        return edit
+    end
+    window.rosterRaidStart,window.rosterRaidEnd=hour("Start",15),hour("End",166)
+    local feedback=Font(Text(schedule,"GameFontHighlightSmall",15,-142,520,""),12,.79,.72,.63)
+    window.rosterRaidFeedback=feedback
+    window.rosterRaidSave=Button(schedule,"Save Raid Hours",326,-97,150,function()
+        if not Autosplit.SetRaidRosterSchedule then return end
+        local chosen={}
+        for day,check in pairs(window.rosterRaidDays) do chosen[day]=check:GetChecked()==true end
+        local ok,reason=Autosplit.SetRaidRosterSchedule(chosen,window.rosterRaidStart:GetText(),window.rosterRaidEnd:GetText())
+        if ok then
+            RefreshSection()
+            feedback:SetText("Raid hours saved.")
+        else feedback:SetText(reason) end
+    end)
     Font(Text(general,"GameFontNormalLarge",18,-15,400,"General"),20,.98,.88,.70)
     Font(Text(general,"GameFontHighlightSmall",19,-43,760,"Launcher and display preferences."),13,.78,.72,.61)
     local launcher = CreateFrame("Frame",nil,general,"BackdropTemplate")

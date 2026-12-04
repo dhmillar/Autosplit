@@ -303,6 +303,11 @@ local twinEnabled,twinOpens=false,0
 function addon.TwinFangsStatus() return twinEnabled,false end
 function addon.SetTwinFangsEnabled(value) twinEnabled=not not value end
 function addon.OpenTwinFangsMap() twinOpens=twinOpens+1 end
+function Frame:SetMinMaxValues(lo,hi) self.lo,self.hi=lo,hi end
+function Frame:SetValueStep() end
+function Frame:SetObeyStepOnDrag() end
+function Frame:SetValue(v) self.value=v;self:Fire("OnValueChanged",v) end
+function Frame:EnableMouseWheel() end
 function Frame:SetChecked(value) self.checked = value end
 function Frame:GetChecked() return self.checked end
 function Frame:GetHeight() return self.height or 720 end
@@ -744,3 +749,114 @@ raidTest("a saved hidden minimap preference applies when WoW loads the launcher"
     eq(AutosplitMainWindow.minimapVisibility:GetText(), "Show minimap button")
 end)
 print(("Raid UI integration: %d tests passed"):format(raidTests))
+
+do
+local guildOn, club, req, reads=true,390,0,0
+local roster={{"Alpha-Home",true,"MAGE",false},{"Beta-Other",false,"PRIEST",false},{"Gamma-Home",true,"DRUID",true}}
+function IsInGuild() return guildOn end
+function GetGuildInfo() return "Night Eternal",nil,nil,"Home" end
+function GetNormalizedRealmName() return "Home" end
+function GetNumGuildMembers() return #roster end
+C_Club={GetGuildClubId=function()return club end}
+C_GuildInfo={GuildRoster=function()req=req+1 end}
+function GetGuildRosterInfo(i)
+    reads=reads+1
+    local r=roster[i]
+    if r then return r[1],nil,nil,80,nil,nil,nil,nil,r[2],nil,r[3],nil,nil,r[4] end
+end
+RAID_CLASS_COLORS={MAGE={r=.25,g=.78,b=.92},PRIEST={r=1,g=1,b=1},DRUID={r=1,g=.49,b=.04}}
+NEToolsPrivateRosterSeed={guild="Night Eternal",names={"Alpha","Beta","Gamma","Alpha"}}
+NEToolsRosterDB=nil
+function Frame:UnregisterEvent(e) if self.events then self.events[e]=nil end end
+function Frame:SetTextColor(r,g,b)self.color={r,g,b}end
+assert(loadfile("RaidRoster.lua"))("Autosplit",addon)
+local w=AutosplitMainWindow
+w.rosterTab:Fire("OnClick")
+assert(w.pages.roster:IsShown() and not w.pages.raid:IsShown())
+eq(w.rosterEnabled:GetChecked(),false)
+assert(not NEToolsRaidRosterWindow and req==0)
+w.rosterIconSize:SetValue(33);eq(addon.GetRaidRosterIconSize(),33)
+w.rosterEnabled:SetChecked(true);w.rosterEnabled:Fire("OnClick")
+local r=assert(NEToolsRaidRosterWindow)
+assert(r:IsShown() and not r.options:IsShown() and not r.minimizedIcon:IsShown())
+eq(req,1)
+eq(r.width,364)
+eq(#NEToolsRosterDB.guilds["club:390"].members,3)
+eq(r.details.rows[1].rosterName:GetText(),"Alpha-Home")
+eq(r.details.rows[1].rosterName.color[1],.25)
+eq(r.details.rows[1].rosterStatus:GetText(),"Online")
+eq(r.details.rows[2].rosterStatus:GetText(),"Offline")
+eq(r.details.rows[3].rosterStatus:GetText(),"Offline") -- mobile only
+r.details.gear:Fire("OnClick");assert(r.options:IsShown());eq(r.width,654)
+r.details.rows[2]:Fire("OnClick");r.options.remove:Fire("OnClick")
+eq(#NEToolsRosterDB.guilds["club:390"].members,2)
+r.options.search:SetText("bet");eq(r.options.rows[1].rosterName:GetText(),"Beta-Other")
+r.options.rows[1]:Fire("OnClick")
+eq(#NEToolsRosterDB.guilds["club:390"].members,3)
+r.options.remove:Fire("OnClick") -- remove it again; seed must not restore it
+eq(#NEToolsRosterDB.guilds["club:390"].members,2)
+r.details.minimize:Fire("OnClick");eq(r.width,33)
+assert(r.minimizedIcon:IsShown() and not r.details:IsShown())
+eq(r.minimizedIcon.rrText:GetText(),"RR")
+w.rosterIconSize:SetValue(68);eq(r.width,68);eq(r.minimizedIcon.width,68)
+local before=reads
+roster[1][2]=false
+Event("GUILD_ROSTER_UPDATE")
+eq(reads,before)
+r.minimizedIcon:Fire("OnClick")
+eq(req,2)
+eq(r.details.rows[1].rosterStatus:GetText(),"Offline")
+eq(#NEToolsRosterDB.guilds["club:390"].members,2)
+roster[1][2]=true;Event("GUILD_ROSTER_UPDATE")
+eq(r.details.rows[1].rosterStatus:GetText(),"Online")
+w.rosterIconSize:SetValue(51);eq(r.width,654) -- icon only
+local original=GetNumGuildMembers
+function GetNumGuildMembers() return 0 end
+Event("GUILD_ROSTER_UPDATE")
+eq(r.details.rows[1].rosterStatus:GetText(),"Unknown")
+GetNumGuildMembers=original
+club=nil;Event("GUILD_ROSTER_UPDATE");eq(#NEToolsRosterDB.guilds["club:390"].members,2)
+local stamp,weekday,hour,minute=200001,5,20,14
+local priorDate=date
+function GetServerTime() return stamp end
+date=function(fmt,value)
+    if fmt=="*t" then return {wday=weekday,hour=hour,min=minute} end
+    if fmt=="%Y-%m-%d" then return "2026-12-03" end
+    if fmt=="%I:%M %p" then return value==200002 and "08:15 PM" or "08:30 PM" end
+    return os.date(fmt,value)
+end
+local days,from,to=addon.GetRaidRosterSchedule()
+assert(days[2] and days[3] and days[5] and not days[4] and not days[6])
+eq(from,"20:15");eq(to,"22:30")
+assert(not addon.SetRaidRosterSchedule(days,"wrong","22:30"))
+assert(not addon.SetRaidRosterSchedule({},from,to))
+assert(not addon.SetRaidRosterSchedule(days,from,from))
+club=390;Event("GUILD_ROSTER_UPDATE")
+local cache=NEToolsRosterDB.guilds["club:390"]
+assert(not cache.lastSeen)
+r.details.minimize:Fire("OnClick")
+assert(r.minimizedIcon:IsShown())
+local ticking=tickers[#tickers]
+stamp,minute=200002,15;ticking.fn() -- begins on the verified raid window
+eq(cache.lastSeen["alpha-home"],200002)
+roster[1][2]=false
+stamp,minute=200003,16;Event("GUILD_ROSTER_UPDATE") -- still observes while collapsed
+eq(cache.lastSeen["alpha-home"],200002)
+r.minimizedIcon:Fire("OnClick")
+eq(r.details.rows[1].rosterStatus:GetText(),"8:15 PM")
+stamp,hour,minute=200006,22,30;roster[1][2]=true;Event("GUILD_ROSTER_UPDATE")
+eq(cache.lastSeen["alpha-home"],200002) -- end excluded
+w.rosterRaidStart:SetText("11:00 PM");w.rosterRaidEnd:SetText("1:00 AM");w.rosterRaidSave:Fire("OnClick")
+eq(w.rosterRaidFeedback:GetText(),"Raid hours saved.")
+stamp,weekday,hour,minute=200020,6,0,45;ticking.fn()
+eq(cache.lastSeen["alpha-home"],200020) -- belongs to Thursday's overnight window
+stamp,minute,hour=200030,0,1;ticking.fn()
+eq(cache.lastSeen["alpha-home"],200020)
+date=priorDate;GetServerTime=nil
+guildOn=false;Event("PLAYER_GUILD_UPDATE")
+assert(r.details.empty:IsShown())
+w.rosterEnabled:SetChecked(false);w.rosterEnabled:Fire("OnClick")
+assert(not r:IsShown())
+before=reads;Event("GUILD_ROSTER_UPDATE");eq(reads,before)
+print("PASS Raid Roster settings, editable private seed, live color, cold guild states, RR icon size and minimization")
+end

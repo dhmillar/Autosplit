@@ -2,7 +2,7 @@ param([string]$OutputDirectory)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $addon=Join-Path $root 'NE Tools'
-$names=@('Autosplit.toc','Engine.lua','Autosplit.lua','RaidEngine.lua','RaidGiveaway.lua','RaidWindow.lua','SszorakModel.lua','SszorakMap.lua','TwinFangsMap.lua','TwinFangsArena.tga','SszorakArena.tga','SszorakBoss.tga','SszorakFlame.tga','SszorakRim.tga','SszorakToken.tga','Icon.tga','README.md')
+$names=@('Autosplit.toc','Engine.lua','Autosplit.lua','RaidEngine.lua','RaidGiveaway.lua','RaidWindow.lua','SszorakModel.lua','SszorakMap.lua','TwinFangsMap.lua','RaidRoster.lua','TwinFangsArena.tga','SszorakArena.tga','SszorakBoss.tga','SszorakFlame.tga','SszorakRim.tga','SszorakToken.tga','Icon.tga','README.md')
 $actual=@(Get-ChildItem -LiteralPath $addon -Force)
 if(Compare-Object ($actual.Name|Sort-Object) ($names|Sort-Object)){throw 'Unexpected addon files'}
 if($actual|Where-Object {$_.PSIsContainer -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint)}){throw 'Runtime files must be regular files'}
