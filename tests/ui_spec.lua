@@ -1144,9 +1144,11 @@ cache.raidHistory=nil
 local function sample(t,online)
  historyTime=t;roster[1][2]=online;Event("GUILD_ROSTER_UPDATE")
 end
-sample(at(20,14,50),true)
-assert(not cache.raidHistory)
+roster[2][2]=true;roster[4][2]=false
+sample(at(20,9,0),true)
+roster[2][2]=false;roster[4][2]=true
 sample(at(20,15,0),true)
+roster[4][2]=false
 sample(at(20,15,30),true)
 sample(at(20,16,0),false)
 sample(at(20,18,0),true)
@@ -1158,6 +1160,11 @@ eq(cache.raidHistory["2026-12-03"]["alpha-home"].seconds,70)
 eq(cache.raidHistory["2026-12-03"]["beta-other"].seconds,0)
 historyTime=decSix;roster[1][2]=false;Event("GUILD_ROSTER_UPDATE")
 cache.history["2026-12-04"],cache.history["2026-12-05"],cache.history["2026-12-06"]=decFourHistory,decFiveHistory,decSixHistory
+cache.history["2026-12-03"]["dayonly-home"]={name="Dayonly-Home",class="DRUID"}
+assert(cache.history["2026-12-03"]["beta-other"].online)
+assert(not cache.raidHistory["2026-12-03"]["beta-other"].online)
+assert(cache.raidHistory["2026-12-03"]["other-home"].online)
+eq(cache.raidHistory["2026-12-03"]["other-home"].seconds,0)
 r.options.history:Fire("OnClick")
 eq(r.options.history:GetText(),"Back")
 assert(r.options.historyDate:GetText():find("Dec 03",1,true))
@@ -1169,6 +1176,15 @@ for _,b in ipairs(r.options.rows) do
  end
 end
 assert(foundOffline)
+local state={}
+for _,button in ipairs(r.options.rows) do
+ if button:IsShown() then state[button.rosterName:GetText()]=button.rosterStatus:GetText() end
+end
+eq(state["Other-Home"],"Online · 0m")
+eq(state["Dayonly-Home"],"Day only")
+assert(r.options.hint:GetText():find("Raid: ",1,true))
+assert(r.options.hint:GetText():find(" / 1 day only",1,true))
+
 r.options.calendarButton:Fire("OnClick")
 local cal=r.options.calendar
 assert(cal:IsShown() and cal.prev.enabled and not cal.next.enabled)

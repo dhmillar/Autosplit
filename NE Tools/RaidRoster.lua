@@ -767,7 +767,7 @@ render=function()
     if history then
         local key=dayKeys[historyOffset]
         local day=key and storage and type(storage.history)=="table" and storage.history[key]
-        local online,offline=0,0
+        local online,offline,dayOnline,dayOffline,dayOnly=0,0,0,0,0
         local raid=key and storage and type(storage.raidHistory)=="table" and storage.raidHistory[key]
         local entries={}
         if type(day)=="table" then for id,entry in pairs(day) do entries[id]=entry end end
@@ -778,24 +778,47 @@ render=function()
                 if type(entry)=="table" and character(entry.name) then
                     -- Previous releases saved only online sightings (no flag).
                     local timed=type(raid)=="table" and raid[id]
-                    local present=entry.online~=false or type(timed)=="table" and timed.online==true
-                    if present then online=online+1 else offline=offline+1 end
-                    local status=present and "Seen online" or "Seen offline"
-                    choices[#choices+1]={name=entry.name,
-                        status=type(timed)=="table" and ((present and "Online" or "Offline").." · "..duration(timed.seconds)) or status,
-                        detail=type(timed)=="table" and (status.." that day. Raid time is based on consecutive online observations during scheduled hours.") or nil,
+                    local hasRaid=type(timed)=="table"
+                    local dayEntry=type(day)=="table" and day[id]
+                    local dayPresent=type(dayEntry)=="table" and dayEntry.online~=false
+                    if hasRaid then
+                        if timed.online==true then online=online+1 else offline=offline+1 end
+                    else
+                        dayOnly=dayOnly+1
+                        if dayPresent then dayOnline=dayOnline+1 else dayOffline=dayOffline+1 end
+                    end
+                    local present=(hasRaid and timed.online==true) or (not hasRaid and dayPresent)
+                    local dayStatus=type(dayEntry)~="table" and "No day record."
+                        or dayPresent and "Seen online that day." or "Seen offline that day."
+                    choices[#choices+1]={name=entry.name,historyDayOnly=not hasRaid,
+                        status=hasRaid and ((present and "Online" or "Offline").." · "..duration(timed.seconds))
+                            or (present and "Seen online" or "Seen offline"),
+                        detail=hasRaid and (dayStatus.." Status and time reflect scheduled raid samples.")
+                            or (dayStatus.." No raid samples for this player."),
                         info={online=present,class=text(entry.class)}}
                 end
         end
+        local hasTimed=online+offline>0
+        if hasTimed then
+            for _,row in ipairs(choices) do
+                if row.historyDayOnly then row.status="Day only" end
+            end
+        end
         table.sort(choices,function(a,b)
+            if hasTimed and a.historyDayOnly~=b.historyDayOnly then return not a.historyDayOnly end
             if a.info.online~=b.info.online then return a.info.online end
             return a.name:lower()<b.name:lower()
         end)
         rail.historyDate:SetText(dayLabels[historyOffset] or key or "Date unavailable")
         Enabled(rail.older,historyOffset<HISTORY_DAYS-1)
         Enabled(rail.newer,historyOffset>0)
-        rail.hint:SetText(#choices==0 and "No observations for this day"
-            or ("%d online / %d offline observed"):format(online,offline))
+        local summary
+        if #choices==0 then summary="No observations for this day"
+        elseif hasTimed then
+            summary=("Raid: %d online / %d offline"):format(online,offline)
+            if dayOnly>0 then summary=summary..(" / %d day only"):format(dayOnly) end
+        else summary=("Day: %d online / %d offline"):format(dayOnline,dayOffline) end
+        rail.hint:SetText(summary)
         pickOffset=showList(rail,choices,pickOffset,false)
         if calendarMonth then rail.calendar:UpdateMonth() end
         return
