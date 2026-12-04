@@ -153,6 +153,7 @@ function NE.SetRaidRosterSchedule(days,startAt,endAt)
     if not any then return false,"Choose at least one raid day." end
     db().schedule={days=secure,from=from,to=to}
     if updateWatch and root and root:IsShown() then updateWatch(true) end
+    if rail and rail.calendar and rail.calendar:IsShown() then rail.calendar:UpdateMonth() end
     return true
 end
 local function guild()
@@ -1089,7 +1090,7 @@ local function make()
     rail.historyDate:SetJustifyH("CENTER")
     rail.historyDate:SetWordWrap(false)
     local cal=CreateFrame("Frame",nil,rail,"BackdropTemplate")
-    cal:SetPoint("TOPLEFT",9,-86);cal:SetSize(272,222);cal:SetFrameLevel(rail:GetFrameLevel()+25)
+    cal:SetPoint("TOPLEFT",9,-86);cal:SetSize(272,244);cal:SetFrameLevel(rail:GetFrameLevel()+25)
     cal:EnableMouse(true);theme.Surface(cal,.037,.034,.029);cal:Hide()
     rail.calendar=cal
     local month=label(cal,14,45,-9,180,"")
@@ -1111,8 +1112,15 @@ local function make()
                 historyOffset=offset;calendarMonth=nil;cal:Hide();pickOffset=1;render()
             end
         end)
+        local raidMark=b:CreateTexture(nil,"ARTWORK")
+        raidMark:SetHeight(2)
+        raidMark:SetPoint("BOTTOMLEFT",4,3);raidMark:SetPoint("BOTTOMRIGHT",-4,3)
+        raidMark:SetColorTexture(.93,.70,.34,1);raidMark:Hide()
+        b.raidMark=raidMark
         b:SetHeight(24);cal.buttons[i]=b
     end
+    local legend=label(cal,11,10,-224,252,"Gold = scheduled raid night")
+    legend:SetJustifyH("CENTER");legend:SetTextColor(.93,.76,.46)
     local function monthKey(d) return d and (d.year*12+d.month-1) end
     function cal:UpdateMonth()
         local first,last=monthKey(dayParts[HISTORY_DAYS-1]),monthKey(dayParts[0])
@@ -1123,15 +1131,20 @@ local function make()
         local d=t and safe(date,"*t",t)
         if not d or not d.wday then cal:Hide();return end
         month:SetText(safe(date,"%B %Y",t) or ("%d/%d"):format(m,y))
-        local byDay={}
+        local byDay,night={},{}
+        local schedule=raidHours()
         for off=0,HISTORY_DAYS-1 do
             local parts=dayParts[off]
-            if monthKey(parts)==calendarMonth then byDay[parts.day]=dayKeys[off] end
+            if monthKey(parts)==calendarMonth then
+                byDay[parts.day]=dayKeys[off]
+                night[parts.day]=schedule.days[parts.wday]==true
+            end
         end
         for i,b in ipairs(cal.buttons) do
             local day=i-d.wday+1
             b.dayKey=byDay[day]
             b:SetShown(b.dayKey~=nil)
+            b.raidMark:SetShown(b.dayKey~=nil and night[day]==true)
             if b.dayKey then
                 b:SetText(tostring(day))
                 if b.dayKey==dayKeys[historyOffset] then b:SetBackdropColor(.30,.22,.12,1)

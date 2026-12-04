@@ -1174,7 +1174,14 @@ local cal=r.options.calendar
 assert(cal:IsShown() and cal.prev.enabled and not cal.next.enabled)
 local decThreeButton
 for _,b in ipairs(cal.buttons) do if b.dayKey=="2026-12-03" then decThreeButton=b;break end end
-assert(decThreeButton)
+assert(decThreeButton and decThreeButton.raidMark:IsShown())
+local function marked(key)
+ for _,b in ipairs(cal.buttons) do if b.dayKey==key then return b.raidMark:IsShown() end end
+end
+eq(marked("2026-12-04"),false)
+assert(addon.SetRaidRosterSchedule({[6]=true},"20:15","22:30"))
+eq(marked("2026-12-03"),false);eq(marked("2026-12-04"),true)
+assert(addon.SetRaidRosterSchedule({[2]=true,[3]=true,[5]=true},"20:15","22:30"))
 historyTime=os.time({year=2026,month=12,day=7,hour=0,min=1,sec=0})
 tickers[#tickers].fn()
 assert(r.options.historyDate:GetText():find("Dec 03",1,true),"selected date shifted at midnight")
@@ -1184,6 +1191,7 @@ assert(r.options.historyDate:GetText():find("Dec 03",1,true) and not cal:IsShown
 r.options.calendarButton:Fire("OnClick")
 cal.prev:Fire("OnClick")
 assert(cal:IsShown() and cal.next.enabled and not cal.prev.enabled)
+eq(marked("2026-11-30"),true);eq(marked("2026-11-29"),false)
 cal.next:Fire("OnClick")
 local picked
 for _,b in ipairs(cal.buttons) do
