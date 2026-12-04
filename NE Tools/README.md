@@ -119,4 +119,6 @@ Use the mouse wheel or scrollbar for the single continuous raid roster. Guild me
 
 Raid Roster settings: **Send** shares only the selected WoW character names with your guild through addon messages. Guildmates with Raid Roster enabled see a Yes/No popup naming the sender. Yes adds missing entries without replacing their roster. No or Escape closes the offer without saving anything. If a popup cannot open, recipients can review the offer in roster settings.
 
-Raid Roster settings: **History** shows who was seen online or only observed offline in the last seven local calendar days, including today. It tracks while Raid Roster is enabled, even if minimized. It cannot recover earlier days or logins while the game or addon was off, and does not record Discord attendance or total session duration.
+Raid Roster settings: **History** shows who was seen online or only observed offline in the last 31 local calendar days, including today. It tracks while Raid Roster is enabled, even if minimized. It cannot recover earlier days or logins while the game or addon was off, and does not record Discord attendance or total session duration.
+
+The calendar opens on the most recent completed scheduled raid. Raid duration counts bounded intervals between consecutive verified online observations, not playtime while the addon was off. Previous observations remain, but older durations cannot be reconstructed.

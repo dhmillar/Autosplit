@@ -8,8 +8,10 @@ local index, loaded, currentScope, active, scheduled, generation = {}, false, ni
 local offset, pickOffset, selected, filter = 1, 1, nil, ""
 local clockWatch,updateWatch
 local sizing=false
-local HISTORY_DAYS,HISTORY_LIMIT=7,200
+local HISTORY_DAYS,HISTORY_LIMIT=31,200
 local historyOffset,lastHistoryDay,dayKeys,dayLabels=nil,nil,{},{}
+local dayParts,calendarMonth={},nil
+local raidSample
 local SHARE_PREFIX="NEToolsRR1"
 local SHARE_POPUP="NETOOLS_RAID_ROSTER_OFFER"
 local SIDE_WIDTH=290
@@ -68,13 +70,14 @@ local function historyCalendar(now,wall)
     local day=text(safe(date,"%Y-%m-%d",now))
     if not day or not day:match("^%d%d%d%d%-%d%d%-%d%d$") then return end
     if day~=lastHistoryDay then
-        dayKeys,dayLabels={},{}
+        dayKeys,dayLabels,dayParts={},{},{}
         for i=0,HISTORY_DAYS-1 do
             -- Anchor at local noon so daylight-saving changes do not skip days.
             local noon=safe(time,{year=wall.year,month=wall.month,day=wall.day-i,hour=12,min=0,sec=0})
             if type(noon)=="number" and noon>0 then
                 dayKeys[i]=text(safe(date,"%Y-%m-%d",noon))
                 dayLabels[i]=text(safe(date,"%a, %b %d",noon))
+                dayParts[i]=safe(date,"*t",noon)
             end
         end
         dayKeys[0]=day
@@ -99,6 +102,33 @@ local function raidTime()
         if cfg.days[wall.wday] and at>=cfg.from and at<cfg.to then return now end
     elseif cfg.days[wall.wday] and at>=cfg.from
         or cfg.days[(wall.wday+5)%7+1] and at<cfg.to then return now end
+end
+local function raidWindow(day,cfg)
+    if not day or not day.year or not day.month or not day.day or not cfg.days[day.wday] then return end
+    local function bound(min,nextDay)
+        return safe(time,{year=day.year,month=day.month,day=day.day+nextDay,
+            hour=math.floor(min/60),min=min%60,sec=0})
+    end
+    local start,stop=bound(cfg.from,0),bound(cfg.to,cfg.to<cfg.from and 1 or 0)
+    if type(start)=="number" and type(stop)=="number" and stop>start then return start,stop end
+end
+local function lastRaidOffset()
+    local now,wall=clock()
+    if not now then return 0 end
+    historyCalendar(now,wall)
+    local cfg=raidHours()
+    for i=0,HISTORY_DAYS-1 do
+        local _,stop=raidWindow(dayParts[i],cfg)
+        if stop and now>=stop then return i end
+    end
+    return 0
+end
+local function duration(seconds)
+    if type(seconds)~="number" or seconds<1 then return "0m" end
+    if seconds<60 then return "<1m" end
+    local minutes=math.floor(seconds/60)
+    if minutes<60 then return ("%dm"):format(minutes) end
+    return ("%dh %02dm"):format(math.floor(minutes/60),minutes%60)
 end
 function NE.GetRaidRosterSchedule()
     local cfg=raidHours()
@@ -265,6 +295,53 @@ local function lookup(name)
         if r.short==short then if found then return nil,true end;found=r end
     end
     if found and found.known then return found,false,loaded or found.group==true end
+end
+local function recordRaidTime(storage,scope,now,wall)
+    if not storage or not historyCalendar(now,wall) then raidSample=nil;return end
+    local cfg=raidHours()
+    local begin,stop=raidWindow(dayParts[0],cfg)
+    local key=dayKeys[0]
+    if not begin or now<begin then
+        begin,stop=raidWindow(dayParts[1],cfg);key=dayKeys[1]
+    end
+    local active=begin and now>=begin and now<stop
+    local prior=raidSample
+    if not active and not prior then return end
+    local current={}
+    for _,display in ipairs(storage.members) do
+        local r,_,confirmed=lookup(display)
+        if confirmed and r and r.key~=r.short and r.known then current[r.key]=r end
+    end
+    local function save(day,source,previous,seconds)
+        if not day then return end
+        if type(storage.raidHistory)~="table" then storage.raidHistory={} end
+        if type(storage.raidHistory[day])~="table" then storage.raidHistory[day]={} end
+        local rows=storage.raidHistory[day]
+        for id,r in pairs(source) do
+            local earlier=previous and previous[id]
+            if not previous or (earlier and earlier.online and r.online) then
+                local entry=rows[id]
+                if type(entry)~="table" then
+                    entry={name=r.name,class=r.class,seconds=0,online=r.online==true};rows[id]=entry
+                end
+                if r.online then entry.online=true end
+                if seconds then entry.seconds=(tonumber(entry.seconds) or 0)+seconds end
+            end
+        end
+    end
+    if prior and prior.scope==scope and now>prior.at and now-prior.at<=75 then
+        -- Only credit adjacent online observations, clipped to the actual raid.
+        local beginNow,endNow=raidWindow(prior.parts,cfg)
+        if beginNow==prior.begin and endNow==prior.stop then
+            local seconds=math.min(now,prior.stop)-math.max(prior.at,prior.begin)
+            if seconds>0 then save(prior.key,current,prior.members,seconds) end
+        end
+    end
+    if active then
+        save(key,current)
+        raidSample={scope=scope,at=now,begin=begin,stop=stop,key=key,members=current,
+            parts=key==dayKeys[0] and dayParts[0] or dayParts[1]}
+    else raidSample=nil end
 end
 local function lastSeen(storage,info)
     local seen=storage and storage.lastSeen and info and storage.lastSeen[info.key]
@@ -670,6 +747,8 @@ render=function()
     rail.older:SetShown(history)
     rail.newer:SetShown(history)
     rail.historyDate:SetShown(history)
+    rail.calendarButton:SetShown(history)
+    if not history then calendarMonth=nil;rail.calendar:Hide() end
     rail.search:SetShown(not history and not pending)
     rail.review:SetShown(not history and pending and not preview or false)
     rail.dismiss:SetShown(not history and pending~=nil)
@@ -680,16 +759,24 @@ render=function()
         local key=dayKeys[historyOffset]
         local day=key and storage and type(storage.history)=="table" and storage.history[key]
         local online,offline=0,0
-        if type(day)=="table" then
-            for _,entry in pairs(day) do
+        local raid=key and storage and type(storage.raidHistory)=="table" and storage.raidHistory[key]
+        local entries={}
+        if type(day)=="table" then for id,entry in pairs(day) do entries[id]=entry end end
+        if type(raid)=="table" then
+            for id,entry in pairs(raid) do if not entries[id] then entries[id]=entry end end
+        end
+        for id,entry in pairs(entries) do
                 if type(entry)=="table" and character(entry.name) then
                     -- Previous releases saved only online sightings (no flag).
-                    local present=entry.online~=false
+                    local timed=type(raid)=="table" and raid[id]
+                    local present=entry.online~=false or type(timed)=="table" and timed.online==true
                     if present then online=online+1 else offline=offline+1 end
-                    choices[#choices+1]={name=entry.name,status=present and "Seen online" or "Seen offline",
+                    local status=present and "Seen online" or "Seen offline"
+                    choices[#choices+1]={name=entry.name,
+                        status=type(timed)=="table" and ("Raid "..duration(timed.seconds)) or status,
+                        detail=type(timed)=="table" and (status.." that day. Raid time is based on consecutive online observations during scheduled hours.") or nil,
                         info={online=present,class=text(entry.class)}}
                 end
-            end
         end
         table.sort(choices,function(a,b)
             if a.info.online~=b.info.online then return a.info.online end
@@ -701,6 +788,7 @@ render=function()
         rail.hint:SetText(#choices==0 and "No observations for this day"
             or ("%d online / %d offline observed"):format(online,offline))
         pickOffset=showList(rail,choices,pickOffset,false)
+        if calendarMonth then rail.calendar:UpdateMonth() end
         return
     end
     rail.hint:SetText(preview and ("Roster from "..pending.sender) or "Find a guild member and click to add")
@@ -743,19 +831,22 @@ local function refresh()
     local seenToday,size
     if storage and day then
         if type(storage.history)~="table" then storage.history={} end
-        if storage.historyPrunedOn~=day and dayKeys[HISTORY_DAYS-1] then
-            for key in pairs(storage.history) do
-                if type(key)~="string" or key<dayKeys[HISTORY_DAYS-1] or key>day then
-                    storage.history[key]=nil
+        if storage.historyPruned31On~=day and dayKeys[HISTORY_DAYS-1] then
+            local function prune(tbl)
+                if type(tbl)~="table" then return end
+                for key in pairs(tbl) do
+                    if type(key)~="string" or key<dayKeys[HISTORY_DAYS-1] or key>day then tbl[key]=nil end
                 end
             end
-            storage.historyPrunedOn=day
+            prune(storage.history);prune(storage.raidHistory)
+            storage.historyPruned31On=day
         end
         seenToday=type(storage.history[day])=="table" and storage.history[day] or {}
         size=0
         for _ in pairs(seenToday) do size=size+1 end
     end
     local stamp=raidTime()
+    recordRaidTime(storage,scope,now,wall)
     if storage and (stamp or seenToday) then
         if stamp and type(storage.lastSeen)~="table" then storage.lastSeen={} end
         for _,name in ipairs(storage.members) do
@@ -790,7 +881,7 @@ local function activate(wanted)
         events:UnregisterEvent("GUILD_ROSTER_UPDATE");events:UnregisterEvent("PLAYER_GUILD_UPDATE")
         events:UnregisterEvent("GROUP_ROSTER_UPDATE");events:UnregisterEvent("UNIT_CONNECTION")
         for e in pairs(clubEvents) do events:UnregisterEvent(e) end
-        index,loaded,currentScope={},false,nil
+        index,loaded,currentScope={},false,nil;raidSample=nil
     end
 end
 local function updateEvent()
@@ -818,7 +909,7 @@ updateWatch=function(resample)
     if resample and active and previouslyActive then
         local now=clock()
         local day=now and text(safe(date,"%Y-%m-%d",now))
-        if within or not loaded or day and day~=lastHistoryDay then refresh() end
+        if within or raidSample or not loaded or day and day~=lastHistoryDay then refresh() end
     end
     if not clockWatch and C_Timer and C_Timer.NewTicker then
         clockWatch=C_Timer.NewTicker(30,function() updateWatch(true) end)
@@ -973,7 +1064,8 @@ local function make()
     rail:SetPoint("TOPLEFT",panel,"TOPRIGHT",0,0);rail:SetSize(SIDE_WIDTH,424);theme.Surface(rail,.063,.056,.044)
     label(rail,15,12,-12,160,"Roster settings")
     rail.history=theme.Button(rail,"History",202,-7,75,function()
-        if historyOffset==nil then historyOffset=0 else historyOffset=nil end
+        if historyOffset==nil then historyOffset=lastRaidOffset() else historyOffset=nil end
+        calendarMonth=nil;rail.calendar:Hide()
         pickOffset=1;render()
     end)
     rail.older=theme.Button(rail,"<",12,-54,27,function()
@@ -988,6 +1080,73 @@ local function make()
     rail.historyDate:SetPoint("RIGHT",rail.newer,"LEFT",-12,0)
     rail.historyDate:SetJustifyH("CENTER")
     rail.historyDate:SetWordWrap(false)
+    local cal=CreateFrame("Frame",nil,rail,"BackdropTemplate")
+    cal:SetPoint("TOPLEFT",9,-86);cal:SetSize(272,222);cal:SetFrameLevel(rail:GetFrameLevel()+25)
+    cal:EnableMouse(true);theme.Surface(cal,.037,.034,.029);cal:Hide()
+    rail.calendar=cal
+    local month=label(cal,14,45,-9,180,"")
+    month:SetJustifyH("CENTER");month:SetWordWrap(false)
+    local function switch(delta)
+        if calendarMonth then calendarMonth=calendarMonth+delta;cal:UpdateMonth() end
+    end
+    cal.prev=theme.Button(cal,"<",10,-5,28,function()switch(-1)end)
+    cal.next=theme.Button(cal,">",233,-5,28,function()switch(1)end)
+    cal.buttons={}
+    for i,day in ipairs({"Su","Mo","Tu","We","Th","Fr","Sa"}) do
+        local mark=label(cal,11,10+(i-1)*36,-37,34,day)
+        mark:SetJustifyH("CENTER")
+    end
+    for i=1,42 do
+        local b=theme.Button(cal,"",10+((i-1)%7)*36,-53-math.floor((i-1)/7)*27,34,function(self)
+            if self.dayOffset then
+                historyOffset=self.dayOffset;calendarMonth=nil;cal:Hide();pickOffset=1;render()
+            end
+        end)
+        b:SetHeight(24);cal.buttons[i]=b
+    end
+    local function monthKey(d) return d and (d.year*12+d.month-1) end
+    function cal:UpdateMonth()
+        local first,last=monthKey(dayParts[HISTORY_DAYS-1]),monthKey(dayParts[0])
+        if not calendarMonth or not first or not last then cal:Hide();return end
+        calendarMonth=math.max(first,math.min(last,calendarMonth))
+        local y,m=math.floor(calendarMonth/12),calendarMonth%12+1
+        local t=safe(time,{year=y,month=m,day=1,hour=12})
+        local d=t and safe(date,"*t",t)
+        if not d or not d.wday then cal:Hide();return end
+        month:SetText(safe(date,"%B %Y",t) or ("%d/%d"):format(m,y))
+        local byDay={}
+        for off=0,HISTORY_DAYS-1 do
+            local parts=dayParts[off]
+            if monthKey(parts)==calendarMonth then byDay[parts.day]=off end
+        end
+        for i,b in ipairs(cal.buttons) do
+            local day=i-d.wday+1
+            b.dayOffset=byDay[day]
+            b:SetShown(b.dayOffset~=nil)
+            if b.dayOffset then
+                b:SetText(tostring(day))
+                if b.dayOffset==historyOffset then b:SetBackdropColor(.30,.22,.12,1)
+                else b:SetBackdropColor(.093,.081,.060,1) end
+            end
+        end
+        Enabled(cal.prev,calendarMonth>first);Enabled(cal.next,calendarMonth<last)
+        cal:Show()
+    end
+    rail.calendarButton=theme.Button(rail,"Date",0,0,37,function()
+        if cal:IsShown() then calendarMonth=nil;cal:Hide();return end
+        calendarMonth=monthKey(dayParts[historyOffset or 0])
+        cal:UpdateMonth()
+    end)
+    rail.calendarButton:ClearAllPoints()
+    rail.calendarButton:SetPoint("RIGHT",rail.newer,"LEFT",-7,0)
+    rail.calendarButton:SetHeight(23)
+    rail.calendarButton:SetScript("OnEnter",function(self)
+        if GameTooltip then GameTooltip:SetOwner(self,"ANCHOR_RIGHT");GameTooltip:SetText("Choose a date");GameTooltip:Show() end
+    end)
+    rail.calendarButton:SetScript("OnLeave",function() if GameTooltip then GameTooltip:Hide() end end)
+    rail.historyDate:ClearAllPoints()
+    rail.historyDate:SetPoint("LEFT",rail.older,"RIGHT",12,0)
+    rail.historyDate:SetPoint("RIGHT",rail.calendarButton,"LEFT",-8,0)
     rail.hint=label(rail,12,12,-36,260,"Find a guild member and click to add")
     rail.hint:SetWordWrap(false)
     local search=CreateFrame("EditBox",nil,rail,"InputBoxTemplate")
