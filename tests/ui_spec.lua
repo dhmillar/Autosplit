@@ -1161,10 +1161,27 @@ cache.history["2026-12-04"],cache.history["2026-12-05"],cache.history["2026-12-0
 r.options.history:Fire("OnClick")
 eq(r.options.history:GetText(),"Back")
 assert(r.options.historyDate:GetText():find("Dec 03",1,true))
-eq(r.options.rows[1].rosterStatus:GetText(),"Raid 1m")
+eq(r.options.rows[1].rosterStatus:GetText(),"Online · 1m")
+local foundOffline
+for _,b in ipairs(r.options.rows) do
+ if b:IsShown() and b.rosterName:GetText()=="Beta-Other" then
+    eq(b.rosterStatus:GetText(),"Offline · 0m");foundOffline=true;break
+ end
+end
+assert(foundOffline)
 r.options.calendarButton:Fire("OnClick")
 local cal=r.options.calendar
 assert(cal:IsShown() and cal.prev.enabled and not cal.next.enabled)
+local decThreeButton
+for _,b in ipairs(cal.buttons) do if b.dayKey=="2026-12-03" then decThreeButton=b;break end end
+assert(decThreeButton)
+historyTime=os.time({year=2026,month=12,day=7,hour=0,min=1,sec=0})
+tickers[#tickers].fn()
+assert(r.options.historyDate:GetText():find("Dec 03",1,true),"selected date shifted at midnight")
+eq(decThreeButton.dayKey,"2026-12-03")
+decThreeButton:Fire("OnClick")
+assert(r.options.historyDate:GetText():find("Dec 03",1,true) and not cal:IsShown())
+r.options.calendarButton:Fire("OnClick")
 cal.prev:Fire("OnClick")
 assert(cal:IsShown() and cal.next.enabled and not cal.prev.enabled)
 cal.next:Fire("OnClick")

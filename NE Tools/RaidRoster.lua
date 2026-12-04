@@ -65,11 +65,16 @@ local function clock()
         return epoch,wall
     end
 end
+local function dayOffset(key)
+    if not key then return end
+    for i=0,HISTORY_DAYS-1 do if dayKeys[i]==key then return i end end
+end
 local function historyCalendar(now,wall)
     if not now or not wall or not wall.year or not wall.month or not wall.day then return end
     local day=text(safe(date,"%Y-%m-%d",now))
     if not day or not day:match("^%d%d%d%d%-%d%d%-%d%d$") then return end
     if day~=lastHistoryDay then
+        local selectedDay=historyOffset and dayKeys[historyOffset]
         dayKeys,dayLabels,dayParts={},{},{}
         for i=0,HISTORY_DAYS-1 do
             -- Anchor at local noon so daylight-saving changes do not skip days.
@@ -81,6 +86,9 @@ local function historyCalendar(now,wall)
             end
         end
         dayKeys[0]=day
+        if selectedDay then
+            historyOffset=dayOffset(selectedDay) or (selectedDay<day and HISTORY_DAYS-1 or 0)
+        end
         lastHistoryDay=day
     end
     return day
@@ -773,7 +781,7 @@ render=function()
                     if present then online=online+1 else offline=offline+1 end
                     local status=present and "Seen online" or "Seen offline"
                     choices[#choices+1]={name=entry.name,
-                        status=type(timed)=="table" and ("Raid "..duration(timed.seconds)) or status,
+                        status=type(timed)=="table" and ((present and "Online" or "Offline").." · "..duration(timed.seconds)) or status,
                         detail=type(timed)=="table" and (status.." that day. Raid time is based on consecutive online observations during scheduled hours.") or nil,
                         info={online=present,class=text(entry.class)}}
                 end
@@ -1098,8 +1106,9 @@ local function make()
     end
     for i=1,42 do
         local b=theme.Button(cal,"",10+((i-1)%7)*36,-53-math.floor((i-1)/7)*27,34,function(self)
-            if self.dayOffset then
-                historyOffset=self.dayOffset;calendarMonth=nil;cal:Hide();pickOffset=1;render()
+            local offset=dayOffset(self.dayKey)
+            if offset then
+                historyOffset=offset;calendarMonth=nil;cal:Hide();pickOffset=1;render()
             end
         end)
         b:SetHeight(24);cal.buttons[i]=b
@@ -1117,15 +1126,15 @@ local function make()
         local byDay={}
         for off=0,HISTORY_DAYS-1 do
             local parts=dayParts[off]
-            if monthKey(parts)==calendarMonth then byDay[parts.day]=off end
+            if monthKey(parts)==calendarMonth then byDay[parts.day]=dayKeys[off] end
         end
         for i,b in ipairs(cal.buttons) do
             local day=i-d.wday+1
-            b.dayOffset=byDay[day]
-            b:SetShown(b.dayOffset~=nil)
-            if b.dayOffset then
+            b.dayKey=byDay[day]
+            b:SetShown(b.dayKey~=nil)
+            if b.dayKey then
                 b:SetText(tostring(day))
-                if b.dayOffset==historyOffset then b:SetBackdropColor(.30,.22,.12,1)
+                if b.dayKey==dayKeys[historyOffset] then b:SetBackdropColor(.30,.22,.12,1)
                 else b:SetBackdropColor(.093,.081,.060,1) end
             end
         end
