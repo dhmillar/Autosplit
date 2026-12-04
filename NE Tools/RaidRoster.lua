@@ -679,20 +679,27 @@ render=function()
     if history then
         local key=dayKeys[historyOffset]
         local day=key and storage and type(storage.history)=="table" and storage.history[key]
+        local online,offline=0,0
         if type(day)=="table" then
             for _,entry in pairs(day) do
                 if type(entry)=="table" and character(entry.name) then
-                    choices[#choices+1]={name=entry.name,status="Seen online",
-                        info={online=true,class=text(entry.class)}}
+                    -- Previous releases saved only online sightings (no flag).
+                    local present=entry.online~=false
+                    if present then online=online+1 else offline=offline+1 end
+                    choices[#choices+1]={name=entry.name,status=present and "Seen online" or "Seen offline",
+                        info={online=present,class=text(entry.class)}}
                 end
             end
         end
-        table.sort(choices,function(a,b)return a.name:lower()<b.name:lower() end)
+        table.sort(choices,function(a,b)
+            if a.info.online~=b.info.online then return a.info.online end
+            return a.name:lower()<b.name:lower()
+        end)
         rail.historyDate:SetText(dayLabels[historyOffset] or key or "Date unavailable")
         Enabled(rail.older,historyOffset<HISTORY_DAYS-1)
         Enabled(rail.newer,historyOffset>0)
-        rail.hint:SetText(#choices==0 and "No online observations for this day"
-            or ("%d seen online while the addon was running"):format(#choices))
+        rail.hint:SetText(#choices==0 and "No observations for this day"
+            or ("%d online / %d offline observed"):format(online,offline))
         pickOffset=showList(rail,choices,pickOffset,false)
         return
     end
@@ -753,12 +760,16 @@ local function refresh()
         if stamp and type(storage.lastSeen)~="table" then storage.lastSeen={} end
         for _,name in ipairs(storage.members) do
             local r,_,confirmed=lookup(name)
-            if confirmed and r and r.known and r.online then
-                if stamp then storage.lastSeen[r.key]=stamp end
-                if seenToday and r.key~=r.short and not seenToday[r.key] and size<HISTORY_LIMIT then
-                    seenToday[r.key]={name=r.name,class=r.class}
-                    storage.history[day]=seenToday
-                    size=size+1
+            if confirmed and r and r.known then
+                if stamp and r.online then storage.lastSeen[r.key]=stamp end
+                if seenToday and r.key~=r.short then
+                    local prior=seenToday[r.key]
+                    if (not prior and size<HISTORY_LIMIT)
+                        or (type(prior)=="table" and prior.online==false and r.online) then
+                        seenToday[r.key]={name=r.name,class=r.class,online=r.online==true}
+                        storage.history[day]=seenToday
+                        if not prior then size=size+1 end
+                    end
                 end
             end
         end
@@ -972,8 +983,13 @@ local function make()
         if historyOffset and historyOffset>0 then historyOffset=historyOffset-1;pickOffset=1;render() end
     end)
     rail.historyDate=label(rail,13,45,-62,194,"")
+    rail.historyDate:ClearAllPoints()
+    rail.historyDate:SetPoint("LEFT",rail.older,"RIGHT",12,0)
+    rail.historyDate:SetPoint("RIGHT",rail.newer,"LEFT",-12,0)
     rail.historyDate:SetJustifyH("CENTER")
+    rail.historyDate:SetWordWrap(false)
     rail.hint=label(rail,12,12,-36,260,"Find a guild member and click to add")
+    rail.hint:SetWordWrap(false)
     local search=CreateFrame("EditBox",nil,rail,"InputBoxTemplate")
     search:SetPoint("TOPLEFT",14,-57);search:SetSize(264,23);search:SetAutoFocus(false);search:SetMaxLetters(70)
     search:SetScript("OnTextChanged",function(self) filter=(self:GetText() or ""):lower();pickOffset=1;render() end)

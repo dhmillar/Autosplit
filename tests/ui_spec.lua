@@ -1113,31 +1113,43 @@ time=function(parts) if parts then return os.time(parts) end return historyTime 
 GetServerTime=function() return historyTime end
 C_Club.GetClubMembers=nil
 count,inRaid=0,false
-cache.history={["2026-11-28"]={ancient={name="Ancient-Home"}}}
+cache.history={["2026-11-28"]={ancient={name="Ancient-Home"}},["2026-12-04"]={legacy={name="Legacy-Home"}}}
 cache.historyPrunedOn=nil
 cache.members={"Alpha-Home","Beta-Other","Gamma-Home","Other-Home"}
 r.details.minimize:Fire("OnClick")
 Event("GUILD_ROSTER_UPDATE")
 assert(cache.history["2026-12-05"]["alpha-home"])
 assert(cache.history["2026-12-05"]["other-home"])
-assert(not cache.history["2026-12-05"]["gamma-home"] and not cache.history["2026-12-05"]["beta-other"])
+eq(cache.history["2026-12-05"]["gamma-home"].online,false)
+eq(cache.history["2026-12-05"]["beta-other"].online,false)
+roster[2][2]=true;Event("GUILD_ROSTER_UPDATE")
+eq(cache.history["2026-12-05"]["beta-other"].online,true)
+roster[2][2]=false;Event("GUILD_ROSTER_UPDATE")
+eq(cache.history["2026-12-05"]["beta-other"].online,true)
 assert(not cache.history["2026-11-28"])
 roster[1][2]=false
 historyTime=os.time({year=2026,month=12,day=6,hour=0,min=1,sec=0})
 tickers[#tickers].fn()
 assert(cache.history["2026-12-06"]["other-home"])
-assert(not cache.history["2026-12-06"]["alpha-home"])
+eq(cache.history["2026-12-06"]["alpha-home"].online,false)
 r.minimizedIcon:Fire("OnClick")
 if not r.options:IsShown() then r.details.gear:Fire("OnClick") end
 r.options.history:Fire("OnClick")
 eq(r.options.history:GetText(),"Back")
 assert(r.options.historyDate:GetText():find("Dec 06",1,true))
 eq(r.options.rows[1].rosterName:GetText(),"Other-Home")
+eq(r.options.rows[2].rosterStatus:GetText(),"Seen offline")
+eq(r.options.historyDate.anchor[1],"RIGHT");eq(r.options.historyDate.anchor[2],r.options.newer)
+eq(r.options.historyDate.anchor[3],"LEFT");eq(r.options.historyDate.anchor[4],-12)
+eq(r.options.historyDate.wordWrap,false);eq(r.options.hint.wordWrap,false)
 r.options.older:Fire("OnClick")
 eq(r.options.rows[1].rosterName:GetText(),"Alpha-Home")
-for i=1,5 do r.options.older:Fire("OnClick") end
 r.options.older:Fire("OnClick")
-assert(not r.options.older.enabled and r.options.hint:GetText()=="No online observations for this day")
+eq(r.options.rows[1].rosterName:GetText(),"Legacy-Home")
+eq(r.options.rows[1].rosterStatus:GetText(),"Seen online")
+for i=1,4 do r.options.older:Fire("OnClick") end
+r.options.older:Fire("OnClick")
+assert(not r.options.older.enabled and r.options.hint:GetText()=="No observations for this day")
 r.options.history:Fire("OnClick")
 assert(r.options.search:IsShown() and not r.options.historyDate:IsShown())
 cache.members=stored;time=priorTime;GetServerTime=nil
