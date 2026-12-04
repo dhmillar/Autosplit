@@ -300,6 +300,149 @@ local function showRow(b,r)
     b:SetBackdropColor(r.selected and .26 or .093,r.selected and .18 or .081,r.selected and .10 or .060,1)
 end
 local render
+local INVITE_POPUP="NETOOLS_ROSTER_INVITE_ONLINE"
+local inviteOffer,inviteJob
+local function inviteNote(s)
+    if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage("NE Tools Raid Roster: "..s) end
+end
+local function fullUnit(unit)
+    local n,r=safe(UnitFullName,unit)
+    n=text(n)
+    if not n then return end
+    if not n:find("-",1,true) then
+        r=text(r) or text(safe(GetNormalizedRealmName))
+        if not r then return end
+        n=n.."-"..r
+    end
+    local key,short=character(n)
+    if key~=short then return key end
+end
+local function groupState()
+    if not C_PartyInfo or type(C_PartyInfo.InviteUnit)~="function"
+        or not C_Timer or type(C_Timer.After)~="function" then return end
+    local combat=safe(InCombatLockdown)
+    if not plain(combat) or combat~=false then return end
+    local n,raid=safe(GetNumGroupMembers),safe(IsInRaid)
+    if not plain(n) or not plain(raid) or type(n)~="number" or type(raid)~="boolean"
+        or n<0 or n>40 then return end
+    if LE_PARTY_CATEGORY_INSTANCE and safe(IsInGroup,LE_PARTY_CATEGORY_INSTANCE)==true then return end
+    if safe(C_PartyInfo.CanInvite)~=true then return end
+    if n>0 and safe(UnitIsGroupLeader,"player")~=true
+        and (not raid or safe(UnitIsGroupAssistant,"player")~=true) then return end
+    local self=fullUnit("player")
+    if not self then return end
+    local members={[self]=true}
+    local count=raid and n or math.max(0,n-1)
+    for i=1,count do
+        local key=fullUnit((raid and "raid" or "party")..i)
+        if not key then return end
+        members[key]=true
+    end
+    return {raid=raid,n=n,members=members,self=self}
+end
+local function getEligible(storage,group)
+    local eligible,seen={},{}
+    for _,display in ipairs(storage.members) do
+        local info,_,confirmed=lookup(display)
+        if confirmed and info and info.known and info.online and info.key~=info.short
+            and not group.members[info.key] and not seen[info.key] then
+            seen[info.key]=true;eligible[#eligible+1]=info.key
+        end
+    end
+    table.sort(eligible)
+    return eligible
+end
+local function finishInvites(job,reason)
+    if inviteJob~=job then return end
+    inviteJob=nil
+    inviteNote(("%d invite requests submitted. %s"):format(job.sent,reason or ""))
+end
+local function inviteStep(job)
+    if inviteJob~=job then return end
+    local storage,scope=guildDB()
+    local group=groupState()
+    if not NE.IsRaidRosterEnabled() or not group or scope~=job.scope
+        or group.self~=job.self or currentScope~=scope then
+        return finishInvites(job,"Stopped because the group or invite permissions changed.")
+    end
+    if job.anchor and not group.members[job.anchor] then
+        return finishInvites(job,"Stopped because the original group changed.")
+    end
+    local free=40-math.max(1,group.n)
+    if free<1 then return finishInvites(job,"The raid is full.") end
+    if job.waiting then
+        if group.n==0 and job.wait<120 then
+            job.wait=job.wait+1;return C_Timer.After(.5,function() inviteStep(job) end)
+        end
+        if not group.members[job.waiting] then
+            return finishInvites(job,"The first player did not join. Try again once a group is formed.")
+        end
+        job.anchor,job.waiting=job.waiting,nil
+    end
+    if group.n>0 and not group.raid then
+        if not job.converting then
+            if type(C_PartyInfo.ConvertToRaid)~="function"
+                or safe(C_PartyInfo.AllowedToDoPartyConversion,true)~=true then
+                return finishInvites(job,"Convert the party to a raid first.")
+            end
+            local ok,result=pcall(C_PartyInfo.ConvertToRaid)
+            if not ok or result==false then return finishInvites(job,"WoW blocked raid conversion.") end
+            job.converting,job.wait=true,0
+        end
+        if job.wait>=40 then return finishInvites(job,"The party was not converted to a raid.") end
+        job.wait=job.wait+1;return C_Timer.After(.5,function() inviteStep(job) end)
+    end
+    local eligible={}
+    for _,key in ipairs(getEligible(storage,group)) do eligible[key]=true end
+    while job.next<=#job.targets and job.sent<job.cap do
+        local key=job.targets[job.next];job.next=job.next+1
+        if eligible[key] then
+            local ok,result=pcall(C_PartyInfo.InviteUnit,index[key].name)
+            if not ok or result==false then return finishInvites(job,"WoW blocked an invite request.") end
+            job.sent=job.sent+1
+            if group.n==0 then
+                job.waiting,job.wait=key,0
+            end
+            return C_Timer.After(.5,function() inviteStep(job) end)
+        end
+    end
+    finishInvites(job)
+end
+local function showInvite()
+    if inviteJob or inviteOffer or not StaticPopup_Show or not StaticPopupDialogs then return end
+    local group=groupState()
+    if not group then inviteNote("Invites are unavailable in your current group or location.");return end
+    local storage,scope=guildDB()
+    if not storage or scope~=currentScope then return end
+    index,loaded=snapshot()
+    local names=getEligible(storage,group)
+    local cap=math.min(#names,40-math.max(1,group.n))
+    if cap<1 then inviteNote("No eligible online roster members can be invited.");return end
+    local offer={targets=names,cap=cap,scope=scope,self=group.self,
+        group=group,sent=0,next=1}
+    inviteOffer=offer
+    if not StaticPopup_Show(INVITE_POPUP,tostring(cap),nil,offer) then inviteOffer=nil end
+end
+if StaticPopupDialogs then
+    StaticPopupDialogs[INVITE_POPUP]={
+        text="Invite up to %s online roster members to a raid? If solo, the first player must accept before the remaining invites go out.",
+        button1="Invite",button2=CANCEL or "Cancel",timeout=0,hideOnEscape=true,
+        OnCancel=function(_,offer) if inviteOffer==offer then inviteOffer=nil end end,
+        OnAccept=function(_,offer)
+            if not offer or inviteOffer~=offer then return end
+            inviteOffer=nil
+            local group=groupState()
+            if not group or group.self~=offer.self or group.n~=offer.group.n
+                or group.raid~=offer.group.raid then inviteNote("Group changed. Open the invite prompt again.");return end
+            for key in pairs(offer.group.members) do
+                if not group.members[key] then inviteNote("Group changed. Open the invite prompt again.");return end
+                if key~=group.self then offer.anchor=key end
+            end
+            index,loaded=snapshot()
+            inviteJob=offer;inviteStep(offer)
+        end,
+    }
+end
 local function clearOffer(offer)
     if not offer or pending~=offer then return false end
     pending,preview=nil,nil
@@ -637,7 +780,7 @@ local function resizeContents(total,height)
     rowGeometry(panel,width,72,14)
     rowGeometry(rail,SIDE_WIDTH,86,44)
     render()
-    panel.summary:SetWidth(width-24)
+    panel.summary:SetWidth(width-65)
     panel.empty:SetWidth(width-24)
 end
 local function layout()
@@ -724,6 +867,15 @@ local function make()
     else gear:SetTexture("Interface\\Buttons\\UI-OptionsButton") end
     panel.gear=g
     g:ClearAllPoints();g:SetPoint("TOPRIGHT",-14,-9)
+    local invite=theme.Button(panel,"",0,0,35,showInvite)
+    invite:ClearAllPoints();invite:SetPoint("TOP",g,"BOTTOM",0,-4);invite:SetHeight(25)
+    local add=invite:CreateTexture(nil,"ARTWORK");add:SetSize(17,17);add:SetPoint("CENTER")
+    add:SetTexture("Interface\\FriendsFrame\\UI-Toast-FriendOnlineIcon")
+    invite:SetScript("OnEnter",function(self)
+        if GameTooltip then GameTooltip:SetOwner(self,"ANCHOR_RIGHT");GameTooltip:SetText("Invite online roster members to raid");GameTooltip:Show() end
+    end)
+    invite:SetScript("OnLeave",function() if GameTooltip then GameTooltip:Hide() end end)
+    panel.invite=invite
     panel.minimize=theme.Button(panel,"–",267,-9,34,function() collapse(true) end)
     panel.minimize:ClearAllPoints();panel.minimize:SetPoint("RIGHT",g,"LEFT",-5,0)
     panel.rows=memberRows(panel,12,-72,332,function(r)
@@ -834,6 +986,8 @@ function NE.SetRaidRosterEnabled(enabled)
     if d.enabled then d.minimized=false;NE.OpenRaidRoster()
     else
         clearOffer(pending);assembly=nil
+        inviteOffer,inviteJob=nil,nil
+        if StaticPopup_Hide then StaticPopup_Hide(INVITE_POPUP) end
         if root then root:Hide() end
     end
 end

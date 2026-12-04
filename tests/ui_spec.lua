@@ -1054,6 +1054,59 @@ eq(#cache.members,25)
 assert(not r.options.review:IsShown())
 cache.members=stored
 print("PASS guild roster send, recipient review, merge, dismiss and channel guards")
+-- The invite button must require an explicit confirmation and a real raid.
+local inviteCalls,queue={},{}
+local count,inRaid,canInvite,conversions=0,false,true,0
+local friend="Alpha"
+local oldAfter=C_Timer.After
+C_Timer.After=function(_,fn) queue[#queue+1]=fn end
+local function pulse() assert(#queue>0);table.remove(queue,1)() end
+function GetNumGroupMembers() return count end
+function IsInRaid() return inRaid end
+function UnitIsGroupLeader() return true end
+function UnitFullName(unit)
+    if unit=="player" or unit=="raid1" then return "Self","Home" end
+    if unit=="party1" or unit=="raid2" then return friend,"Home" end
+end
+C_PartyInfo={
+ CanInvite=function() return canInvite end,
+ InviteUnit=function(who) inviteCalls[#inviteCalls+1]=who end,
+ AllowedToDoPartyConversion=function(toRaid) return toRaid end,
+ ConvertToRaid=function() conversions=conversions+1 end,
+}
+local split=C_Club.GetClubMembers
+C_Club.GetClubMembers=nil
+roster={{"Alpha-Home",true,"MAGE",false},{"Beta-Other",false,"PRIEST",false},
+ {"Gamma-Home",true,"DRUID",true},{"Other-Home",true,"MAGE",false},{"Self-Home",true,"MAGE",false}}
+GetNumGuildMembers=function() return #roster end
+cache.members={"Alpha-Home","Beta-Other","Gamma-Home","Other-Home","Self-Home","Other-Home"}
+eq(r.details.invite.anchor[2],r.details.gear)
+r.details.invite:Fire("OnClick")
+assert(popup and popup.body:find("up to 2 online roster members",1,true))
+eq(#inviteCalls,0)
+local prompt=popup;prompt.dialog.OnCancel(nil,prompt.data);StaticPopup_Hide(prompt.key)
+eq(#inviteCalls,0)
+r.details.invite:Fire("OnClick")
+prompt=popup;prompt.dialog.OnAccept(nil,prompt.data);StaticPopup_Hide(prompt.key)
+eq(#inviteCalls,1);eq(inviteCalls[1],"Alpha-Home")
+pulse();eq(#inviteCalls,1);eq(conversions,0)
+count=2;pulse();eq(conversions,1);eq(#inviteCalls,1)
+inRaid=true;pulse()
+eq(#inviteCalls,2);eq(inviteCalls[2],"Other-Home")
+pulse();eq(#queue,0)
+-- A declined join or demotion must never leak into another group.
+count,inRaid=0,false
+r.details.invite:Fire("OnClick")
+prompt=popup;prompt.dialog.OnAccept(nil,prompt.data);StaticPopup_Hide(prompt.key)
+eq(#inviteCalls,3)
+count,friend=2,"Unrelated";pulse()
+eq(#inviteCalls,3);eq(#queue,0)
+canInvite=false
+r.details.invite:Fire("OnClick")
+assert(not popup);eq(#inviteCalls,3)
+cache.members=stored;C_Club.GetClubMembers=split;C_Timer.After=oldAfter
+print("PASS explicit invite confirmation, online-only roster, solo bootstrap, conversion, duplicates and group guards")
+
 guildOn=false;Event("PLAYER_GUILD_UPDATE")
 assert(r.details.empty:IsShown())
 w.rosterEnabled:SetChecked(false);w.rosterEnabled:Fire("OnClick")
