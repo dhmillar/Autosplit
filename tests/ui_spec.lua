@@ -780,7 +780,17 @@ function Frame:GetLeft() return self.left or 0 end
 function Frame:GetTop() return self.top or 740 end
 function Frame:SetPoint(...) self.anchor={...} end
 function Frame:SetTextColor(r,g,b)self.color={r,g,b}end
+local packets,shareNow={},10
+function GetTime() return shareNow end
+C_Timer.After=function(_,fn) fn() end
+C_ChatInfo={
+    RegisterAddonMessagePrefix=function(prefix) eq(prefix,"NEToolsRR1");return true end,
+    SendAddonMessage=function(prefix,body,dist)
+        packets[#packets+1]={prefix,body,dist};return true
+    end,
+}
 assert(loadfile("RaidRoster.lua"))("Autosplit",addon)
+Event("PLAYER_LOGIN")
 local w=AutosplitMainWindow
 w.rosterTab:Fire("OnClick")
 assert(w.pages.roster:IsShown() and not w.pages.raid:IsShown())
@@ -962,6 +972,53 @@ Event("PLAYER_ENTERING_WORLD")
 assert(r:IsShown() and r.minimizedIcon:IsShown(),"zone transition must preserve minimized state")
 r.minimizedIcon:Fire("OnClick")
 eq(r.width,810);eq(r.height,545);eq(r.anchor[4],210)
+-- Share round-trip via UI and guild addon events, without actual network use.
+C_Timer.After=function(_,fn) fn() end
+function UnitFullName(unit) if unit=="player" then return "Self","Home" end end
+local function Receive(packet,sender,channel)
+    for _,frame in ipairs(frames) do
+        if frame.events and frame.events.CHAT_MSG_ADDON then
+            frame:Fire("OnEvent","CHAT_MSG_ADDON",packet[1],packet[2],channel or packet[3],sender)
+        end
+    end
+end
+if not r.options:IsShown() then r.details.gear:Fire("OnClick") end
+local stored=cache.members
+cache.members=newMembers
+Event("GUILD_ROSTER_UPDATE")
+r.options.send:Fire("OnClick")
+assert(#packets>=2)
+eq(r.options.send.anchor[2],r.options.remove)
+for _,packet in ipairs(packets) do
+    eq(packet[1],"NEToolsRR1");eq(packet[3],"GUILD")
+    assert(#packet[2]<=255)
+    Receive(packet,"Other-Home","RAID");Receive(packet,"Self-Home")
+end
+assert(not r.options.review:IsShown())
+cache.members={"RosterA-Home","Keepme-Home"}
+Receive(packets[#packets],"Other-Home")
+assert(not r.options.review:IsShown())
+Receive(packets[1],"Other-Home")
+assert(not r.options.review:IsShown())
+for i=2,#packets do Receive(packets[i],"Other-Home") end
+assert(r.options.review:IsShown())
+eq(#cache.members,2)
+r.options.review:Fire("OnClick")
+assert(r.options.import:IsShown())
+eq(r.options.rows[1].rosterName:GetText(),"RosterA-Home")
+eq(#cache.members,2)
+r.options.import:Fire("OnClick")
+eq(#cache.members,25)
+eq(cache.members[1],"RosterA-Home");eq(cache.members[2],"Keepme-Home")
+assert(not r.options.review:IsShown())
+Receive({"NEToolsRR1","44.1~1~1~Nope,,Other","GUILD"},"Other-Home")
+assert(not r.options.review:IsShown())
+Receive({"NEToolsRR1","45.1~1~1~Skipme-Home","GUILD"},"Other-Home")
+r.options.dismiss:Fire("OnClick")
+eq(#cache.members,25)
+assert(not r.options.review:IsShown())
+cache.members=stored
+print("PASS guild roster send, recipient review, merge, dismiss and channel guards")
 guildOn=false;Event("PLAYER_GUILD_UPDATE")
 assert(r.details.empty:IsShown())
 w.rosterEnabled:SetChecked(false);w.rosterEnabled:Fire("OnClick")

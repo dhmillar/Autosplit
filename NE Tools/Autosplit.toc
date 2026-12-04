@@ -2,7 +2,7 @@
 ## Title: NE Tools
 ## Notes: Night Eternal Tools: split stacks into singles and distribute a chosen quantity once per raid member each night; plan and share Sszorak and Twin Fangs raid assignments.
 ## Author: Dennis
-## Version: 1.2.40
+## Version: 1.2.41
 ## OptionalDeps: Baganator, NEToolsRosterSeed
 ## SavedVariables: NEToolsRosterDB
 ## SavedVariablesPerCharacter: AutosplitCharDB

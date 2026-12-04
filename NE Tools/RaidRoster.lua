@@ -8,6 +8,9 @@ local index, loaded, currentScope, active, scheduled, generation = {}, false, ni
 local offset, pickOffset, selected, filter = 1, 1, nil, ""
 local clockWatch,updateWatch
 local sizing=false
+local SHARE_PREFIX="NEToolsRR1"
+local shareReady,busy,serial,nextSend=false,false,0,0
+local pending,preview,assembly
 local clubEvents={CLUB_MEMBER_PRESENCE_UPDATED=true,CLUB_MEMBER_UPDATED=true,CLUB_MEMBERS_UPDATED=true,
     CLUB_MEMBER_ADDED=true,CLUB_MEMBER_REMOVED=true,CLUB_STREAMS_LOADED=true}
 local function plain(x)
@@ -295,6 +298,82 @@ local function showRow(b,r)
     b:SetBackdropColor(r.selected and .26 or .093,r.selected and .18 or .081,r.selected and .10 or .060,1)
 end
 local render
+local function stamp()
+    return safe(GetTime) or safe(GetServerTime) or 0
+end
+local function notice(message)
+    if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage("NE Tools Raid Roster: "..message) end
+end
+local function shareRoster()
+    local storage,scope=guildDB()
+    if not shareReady or busy or not storage or #storage.members==0 or not active then return end
+    if safe(InCombatLockdown)==true then notice("Try sending again after combat.");return end
+    if stamp()<nextSend then notice("Wait a few seconds before sending again.");return end
+    local chunks,buf,seen={},"",{}
+    for _,display in ipairs(storage.members) do
+        local k=character(display)
+        if not k or display:find("[,~]") then notice("A character name could not be shared.");return end
+        if not seen[k] then
+            seen[k]=true
+            if #buf+#display+1>205 then chunks[#chunks+1]=buf;buf="" end
+            buf=buf~="" and buf..","..display or display
+        end
+    end
+    if buf~="" then chunks[#chunks+1]=buf end
+    if #chunks==0 or #chunks>LIMIT then return end
+    serial=serial+1
+    local id=("%d.%d"):format(math.floor(stamp()*1000),serial)
+    busy=true;nextSend=stamp()+10
+    render()
+    local function send(i)
+        local _,nowScope=guildDB()
+        if not NE.IsRaidRosterEnabled() or nowScope~=scope or safe(InCombatLockdown)==true then
+            busy=false;notice("Send interrupted.");render();return
+        end
+        local payload=("%s~%d~%d~%s"):format(id,i,#chunks,chunks[i])
+        local ok,result=pcall(C_ChatInfo.SendAddonMessage,SHARE_PREFIX,payload,"GUILD")
+        local success=Enum and Enum.SendAddonMessageResult and Enum.SendAddonMessageResult.Success
+        if not ok or result==false or type(result)=="number" and result~=(success or 0) then
+            busy=false;notice("Could not send to the guild.");render();return
+        end
+        if i<#chunks then C_Timer.After(.25,function() send(i+1) end)
+        else busy=false;notice("Roster sent to the guild for review.");render() end
+    end
+    send(1)
+end
+local function receive(prefix,payload,channel,sender)
+    if not shareReady or not NE.IsRaidRosterEnabled() or not plain(channel) or channel~="GUILD"
+        or not plain(prefix) or prefix~=SHARE_PREFIX then return end
+    payload,sender=text(payload),text(sender)
+    if not payload or #payload>255 or not character(sender) then return end
+    local player,realm=safe(UnitFullName,"player")
+    player,realm=text(player),text(realm) or text(safe(GetNormalizedRealmName))
+    if player and (character(sender)==character(realm and player.."-"..realm or player)
+        or character(sender)==character(player)) then return end
+    local _,scope=guildDB()
+    if not scope then return end
+    local id,i,n,body=payload:match("^(%d+%.%d+)~(%d+)~(%d+)~([^~]+)$")
+    i,n=tonumber(i),tonumber(n)
+    if not id or #id>28 or not i or not n or i<1 or i>n or n>LIMIT or #body>205 then return end
+    if body:sub(1,1)=="," or body:sub(-1)=="," or body:find(",,",1,true) then return end
+    if pending and pending.scope==scope then return end
+    local now=stamp()
+    if assembly and (now-assembly.started>30 or assembly.scope~=scope) then assembly=nil end
+    if i==1 and not assembly then assembly={sender=sender,id=id,n=n,next=1,started=now,scope=scope,names={},seen={}} end
+    local a=assembly
+    if not a or a.sender~=sender or a.id~=id or a.n~=n or a.next~=i then return end
+    for name in body:gmatch("[^,]+") do
+        local key=character(name)
+        if not key or a.seen[key] or #a.names>=LIMIT then assembly=nil;return end
+        a.seen[key]=true;a.names[#a.names+1]=name
+    end
+    a.next=i+1
+    if i==n then
+        assembly=nil;pending=a
+        notice(sender.." sent a roster. Open Raid Roster settings to review it.")
+        render()
+    end
+end
 local function scrollControl(p,isPicker,top,bottom)
     local slider=CreateFrame("Slider",nil,p)
     slider:SetOrientation("VERTICAL");slider:SetWidth(13);slider:SetValueStep(1);slider:SetObeyStepOnDrag(true)
@@ -366,7 +445,23 @@ render=function()
     panel.empty:SetText(not storage and "Join a guild to build a roster." or not loaded and "Waiting for guild roster data..."
         or "Open the gear menu to add guild members.")
     offset=showList(panel,rows,offset)
+    if pending and pending.scope~=scope then pending,preview=nil,nil end
     if not rail:IsShown() then return end
+    rail.search:SetShown(not pending)
+    rail.review:SetShown(pending and not preview or false)
+    rail.dismiss:SetShown(pending~=nil)
+    rail.send:SetShown(not preview)
+    rail.remove:SetShown(not preview)
+    rail.import:SetShown(preview==true)
+    rail.hint:SetText(preview and ("Roster from "..pending.sender) or "Find a guild member and click to add")
+    if preview then
+        for _,display in ipairs(pending.names) do
+            choices[#choices+1]={name=display,status="",detail="Add missing names without replacing your roster."}
+        end
+        pickOffset=showList(rail,choices,pickOffset,false)
+        return
+    end
+    Enabled(rail.send,shareReady and active and storage and #rows>0 and not busy)
     for key,r in pairs(index) do
         if not present[key] and r.name:lower():find(filter,1,true) then
             choices[#choices+1]={info=r,name=r.name,status="Add +"}
@@ -586,7 +681,7 @@ local function make()
     rail=CreateFrame("Frame",nil,root,"BackdropTemplate")
     rail:SetPoint("TOPLEFT",364,0);rail:SetSize(290,424);theme.Surface(rail,.063,.056,.044)
     label(rail,15,12,-12,260,"Roster settings")
-    label(rail,12,12,-36,260,"Find a guild member and click to add")
+    rail.hint=label(rail,12,12,-36,260,"Find a guild member and click to add")
     local search=CreateFrame("EditBox",nil,rail,"InputBoxTemplate")
     search:SetPoint("TOPLEFT",14,-57);search:SetSize(264,23);search:SetAutoFocus(false);search:SetMaxLetters(70)
     search:SetScript("OnTextChanged",function(self) filter=(self:GetText() or ""):lower();pickOffset=1;render() end)
@@ -618,6 +713,49 @@ local function make()
         end
     end)
     rail.remove:ClearAllPoints();rail.remove:SetPoint("BOTTOMLEFT",12,9)
+    rail.send=theme.Button(rail,"Send",0,0,86,shareRoster)
+    rail.send:ClearAllPoints();rail.send:SetPoint("LEFT",rail.remove,"RIGHT",6,0)
+    rail.send:SetScript("OnEnter",function(self)
+        if GameTooltip then
+            GameTooltip:SetOwner(self,"ANCHOR_TOP")
+            GameTooltip:SetText("Send character names to guildmates using NE Tools. They choose whether to add them.")
+            GameTooltip:Show()
+        end
+    end)
+    rail.send:SetScript("OnLeave",function() if GameTooltip then GameTooltip:Hide() end end)
+    rail.review=theme.Button(rail,"Review shared roster",12,-55,162,function()
+        if pending then preview=true;pickOffset=1;render() end
+    end)
+    rail.dismiss=theme.Button(rail,"Dismiss",180,-55,90,function()
+        pending,preview=nil,nil;pickOffset=1;render()
+    end)
+    rail.import=theme.Button(rail,"Add missing names",0,0,163,function()
+        local storage,scope=guildDB()
+        if not preview or not pending or not storage or pending.scope~=scope then return end
+        local seen,added={},0
+        local function mark(display)
+            local key=character(display)
+            local info,_,confirmed=lookup(display)
+            if key then seen[key]=true end
+            if confirmed and info then seen[info.key]=true end
+        end
+        for _,display in ipairs(storage.members) do mark(display) end
+        local additions={}
+        for _,display in ipairs(pending.names) do
+            local key=character(display)
+            local info,_,confirmed=lookup(display)
+            if not seen[key] and not (confirmed and info and seen[info.key]) then
+                additions[#additions+1]=display;mark(display)
+            end
+        end
+        if #storage.members+#additions>LIMIT then
+            notice("Not enough room. Your roster was not changed.");return
+        end
+        for _,display in ipairs(additions) do storage.members[#storage.members+1]=display;added=added+1 end
+        pending,preview=nil,nil;pickOffset=1;render()
+        notice(("%d new names added."):format(added))
+    end)
+    rail.import:ClearAllPoints();rail.import:SetPoint("BOTTOMLEFT",12,9)
     icon=theme.Button(root,"",0,0,44,function() collapse(false) end)
     icon:SetSize(44,44);move(icon)
     local cover=icon:CreateTexture(nil,"ARTWORK");cover:SetPoint("TOPLEFT",1,-1);cover:SetPoint("BOTTOMRIGHT",-1,1)
@@ -663,9 +801,21 @@ end
 function NE.SetRaidRosterEnabled(enabled)
     local d=db();d.enabled=enabled==true
     if d.enabled then d.minimized=false;NE.OpenRaidRoster()
-    elseif root then root:Hide() end
+    else
+        pending,preview,assembly=nil,nil,nil
+        if root then root:Hide() end
+    end
 end
-events:SetScript("OnEvent",function(_,e,club)
+events:SetScript("OnEvent",function(_,e,club,...)
+    if e=="CHAT_MSG_ADDON" then receive(club,...);return end
+    if e=="PLAYER_LOGIN" and C_ChatInfo and C_Timer and C_Timer.After
+        and C_ChatInfo.RegisterAddonMessagePrefix and C_ChatInfo.SendAddonMessage then
+        local ok,result=pcall(C_ChatInfo.RegisterAddonMessagePrefix,SHARE_PREFIX)
+        local codes=Enum and Enum.RegisterAddonMessagePrefixResult
+        shareReady=ok and (result==true or result==nil or result==(codes and codes.Success or 0)
+            or codes and codes.DuplicatePrefix~=nil and result==codes.DuplicatePrefix)
+        if shareReady then events:RegisterEvent("CHAT_MSG_ADDON") end
+    end
     if clubEvents[e] then
         local own=safe(C_Club and C_Club.GetGuildClubId)
         if not plain(club) or not plain(own) or not own or club~=own then return end
