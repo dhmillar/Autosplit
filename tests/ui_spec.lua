@@ -817,6 +817,7 @@ eq(r.details.rows[1].rosterName.color[1],.25)
 eq(r.details.rows[1].rosterStatus:GetText(),"Online")
 eq(r.details.rows[2].rosterStatus:GetText(),"Offline")
 eq(r.details.rows[3].rosterStatus:GetText(),"Offline") -- mobile only
+eq(r.details.summary:GetText(),"Night Eternal  |  1 online / 2 offline")
 r.details.gear:Fire("OnClick");assert(r.options:IsShown());eq(r.width,646)
 r.details.rows[2]:Fire("OnClick");r.options.remove:Fire("OnClick")
 eq(#NEToolsRosterDB.guilds["club:390"].members,2)
@@ -844,6 +845,7 @@ local original=GetNumGuildMembers
 function GetNumGuildMembers() return 0 end
 Event("GUILD_ROSTER_UPDATE")
 eq(r.details.rows[1].rosterStatus:GetText(),"")
+eq(r.details.summary:GetText(),"Night Eternal  |  0 online / 0 offline (checking)")
 GetNumGuildMembers=original
 club=nil;Event("GUILD_ROSTER_UPDATE");eq(#NEToolsRosterDB.guilds["club:390"].members,2)
 local stamp,weekday,hour,minute=200001,5,20,14
@@ -891,7 +893,7 @@ function GetNumGuildMembers()return #roster+1 end
 roster[1][2]=true
 Event("GUILD_ROSTER_UPDATE")
 eq(r.details.rows[1].rosterStatus:GetText(),"Online")
-assert(r.details.summary:GetText():find("1 online",1,true))
+assert(r.details.summary:GetText():find("1 online /",1,true))
 Enum.ClubMemberPresence={Online=1,Offline=2,Away=3,Busy=4,OnlineMobile=5}
 local clubIDs={101,102,103}
 C_Club.GetClubMembers=function(id) eq(id,390);return clubIDs end
@@ -921,6 +923,7 @@ eq(r.details.rows[1].rosterStatus:GetText(),"Online")
 cache.members[1]="Alpha";clubEvent()
 eq(r.details.rows[1].rosterStatus:GetText(),"")
 assert(r.details.rows[1].row.detail:find("More than one realm",1,true))
+eq(r.details.summary:GetText(),"Night Eternal  |  0 online / 1 offline")
 clubIDs={101,102,103};clubEvent()
 eq(r.details.rows[1].rosterStatus:GetText(),"Online")
 eq(cache.members[1],"Alpha-Home")

@@ -474,11 +474,13 @@ render=function()
         offset,pickOffset=1,1
     end
     local rows,choices,present={}, {}, {}
-    local online=0
+    local online,offline=0,0
     for i,display in ipairs(storage and storage.members or {}) do
         local info,ambiguous=lookup(display)
         if info then present[info.key]=true end
-        if info and info.online then online=online+1 end
+        if info and info.known then
+            if info.online then online=online+1 else offline=offline+1 end
+        end
         local seen=info and info.known and not info.online and lastSeen(storage,info)
         local status=info and info.known and (info.online and "Online" or seen and ("Offline  "..seen) or "Offline") or ""
         rows[#rows+1]={slot=i,info=info,name=info and info.name or display,status=status,selected=i==selected,
@@ -490,8 +492,8 @@ render=function()
         if ao~=bo then return ao end
         return a.name:lower()<b.name:lower()
     end)
-    local counts=("%d online / %d selected"):format(online,#rows)
-    if not loaded and online==0 then counts=("Checking presence / %d selected"):format(#rows) end
+    local counts=("%d online / %d offline"):format(online,offline)
+    if not loaded and #rows>0 and online+offline==0 then counts=counts.." (checking)" end
     panel.summary:SetText(name and (name.."  |  "..counts) or "Guild roster unavailable")
     panel.empty:SetShown(#rows==0)
     panel.empty:SetText(not storage and "Join a guild to build a roster." or not loaded and "Waiting for guild roster data..."
