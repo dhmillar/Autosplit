@@ -2,10 +2,14 @@ local _, NE = ...
 local LIMIT, PAGE = 80, 12
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")
+events:RegisterEvent("PLAYER_ENTERING_WORLD")
 local root, panel, rail, icon, theme
 local index, loaded, currentScope, active, scheduled, generation = {}, false, nil, false, false, 0
 local offset, pickOffset, selected, filter = 1, 1, nil, ""
 local clockWatch,updateWatch
+local sizing=false
+local clubEvents={CLUB_MEMBER_PRESENCE_UPDATED=true,CLUB_MEMBER_UPDATED=true,CLUB_MEMBERS_UPDATED=true,
+    CLUB_MEMBER_ADDED=true,CLUB_MEMBER_REMOVED=true,CLUB_STREAMS_LOADED=true}
 local function plain(x)
     return not issecretvalue or not issecretvalue(x)
 end
@@ -92,10 +96,11 @@ local function guild()
     local name,_,_,realm=safe(GetGuildInfo,"player")
     name=text(name); if not name then return end
     local id=safe(C_Club and C_Club.GetGuildClubId)
-    if not plain(id) or type(id)~="number" or id<1 then id=nil end
+    local clubKey=plain(id) and ((type(id)=="number" and id>=1 and ("%.0f"):format(id))
+        or type(id)=="string" and id:match("^%d+$")) or nil
     realm=text(realm) or text(safe(GetNormalizedRealmName)) or ""
     local legacy=name:lower().."@"..realm:gsub("[%s']",""):lower()
-    return id and "club:"..("%.0f"):format(id) or legacy, name, legacy
+    return clubKey and "club:"..clubKey or legacy, name, legacy
 end
 local function guildDB()
     local scope,name,legacy=guild()
@@ -122,11 +127,46 @@ local function guildDB()
     end
     return set,scope,name
 end
+local function clubSnapshot()
+    local club=safe(C_Club and C_Club.GetGuildClubId)
+    if not plain(club) or not club then return end
+    local ids=safe(C_Club.GetClubMembers,club)
+    if not plain(ids) or type(ids)~="table" or #ids<1 or #ids>2000 then return end
+    local presence=Enum and Enum.ClubMemberPresence
+    local fresh,valid={},0
+    for _,member in ipairs(ids) do
+        local data=plain(member) and safe(C_Club.GetMemberInfo,club,member)
+        if plain(data) and type(data)=="table" then
+            local name=text(data.name)
+            local key,short=character(name)
+            if key then
+                local state,classID=data.presence,data.classID
+                local online=presence and plain(state) and state~=nil and
+                    (state==presence.Online or state==presence.Away or state==presence.Busy) or false
+                local known=online or presence and plain(state) and state~=nil and
+                    (state==presence.Offline or state==presence.OnlineMobile) or false
+                local class=plain(classID) and type(classID)=="number" and safe(C_CreatureInfo and C_CreatureInfo.GetClassInfo,classID)
+                local file=plain(class) and type(class)=="table" and text(class.classFile)
+                if fresh[key] and fresh[key].guid~=text(data.guid) then
+                    -- Same exact identity is not trusted if two members disagree.
+                    fresh[key].known,fresh[key].online=false,false
+                else
+                    fresh[key]={key=key,short=short,name=name,online=online,known=known,class=file or nil,guid=text(data.guid)}
+                end
+                valid=valid+1
+            end
+        end
+    end
+    return fresh,valid==#ids
+end
 local function snapshot()
     local scope=guild()
+    if not scope then return {},false end
+    local modern,authoritative=clubSnapshot()
+    if authoritative then return modern,true end
     local fresh={}
     local n=safe(GetNumGuildMembers)
-    if not (scope and plain(n) and type(n)=="number" and n>0 and n<=2000) then return {},false end
+    if not (plain(n) and type(n)=="number" and n>0 and n<=2000) then return modern or {},false end
     local count=0
     for i=1,n do
         local name,_,_,_,_,_,_,_,online,_,class,_,_,mobile,_,_,guid=safe(GetGuildRosterInfo,i)
@@ -141,18 +181,25 @@ local function snapshot()
             count=count+1
         end
     end
-    return fresh,count==n
+    if count==n then return fresh,true end
+    for key,info in pairs(modern or {}) do
+        if not fresh[key] or info.known then fresh[key]=info end
+    end
+    return fresh,false
 end
 local function lookup(name)
     local key,short=character(name)
     if not key then return end
-    if index[key] then return index[key] end
-    if key~=short then return end
+    if key~=short then return index[key],false,true end
     local found
     for _,r in pairs(index) do
         if r.short==short then if found then return nil,true end;found=r end
     end
-    return loaded and found or nil
+    if loaded then return found,false,true end
+    -- Partial client feeds may confirm someone is online under this name,
+    -- but only a complete unique match or a realm-qualified identity can
+    -- attribute that presence definitively or update durable Last Seen.
+    if found and found.online then return found,false,false end
 end
 local function lastSeen(storage,info)
     local seen=storage and storage.lastSeen and info and storage.lastSeen[info.key]
@@ -175,9 +222,18 @@ local function memberRows(p,cx,cy,w,cb)
         end)
         b:SetHeight(23)
         local n=label(b,13,8,-4,w-133,"")
+        n:SetWordWrap(false)
         local status=label(b,11,w-121,-6,113,"")
-        status:SetJustifyH("RIGHT")
+        status:ClearAllPoints();status:SetPoint("TOPRIGHT",-8,-6);status:SetJustifyH("RIGHT")
+        status:SetWordWrap(false)
         b.rosterName,b.rosterStatus=n,status
+        b:HookScript("OnEnter",function(self)
+            if GameTooltip and self.row then
+                GameTooltip:SetOwner(self,"ANCHOR_RIGHT");GameTooltip:SetText(self.row.name)
+                GameTooltip:Show()
+            end
+        end)
+        b:HookScript("OnLeave",function() if GameTooltip then GameTooltip:Hide() end end)
         rows[i]=b
     end
     return rows
@@ -205,12 +261,14 @@ render=function()
         offset,pickOffset=1,1
     end
     local rows,choices,present={}, {}, {}
-    local online=0
+    local online,possible=0,0
     for i,display in ipairs(storage and storage.members or {}) do
-        local info,ambiguous=lookup(display)
-        if info then present[info.key]=true end
-        if info and info.online then online=online+1 end
-        local status=ambiguous and "Ambiguous" or info and info.online and "Online"
+        local info,ambiguous,confirmed=lookup(display)
+        if info and confirmed then present[info.key]=true end
+        if info and info.online then
+            if confirmed then online=online+1 else possible=possible+1 end
+        end
+        local status=ambiguous and "Ambiguous" or info and info.online and (confirmed and "Online" or "Online match")
           or info and info.known and (lastSeen(storage,info) or "Offline") or loaded and not info and "Not in guild" or "Unknown"
         rows[#rows+1]={slot=i,info=info,name=info and info.name or display,status=status,selected=i==selected}
     end
@@ -219,7 +277,10 @@ render=function()
         if ao~=bo then return ao end
         return a.name:lower()<b.name:lower()
     end)
-    panel.summary:SetText(name and ("%s  |  %d online / %d selected"):format(name,online,#rows) or "Guild roster unavailable")
+    local counts=("%d online / %d selected"):format(online,#rows)
+    if possible>0 then counts=("%d online + %d matches / %d"):format(online,possible,#rows)
+    elseif not loaded and online==0 then counts=("Checking presence / %d selected"):format(#rows) end
+    panel.summary:SetText(name and (name.."  |  "..counts) or "Guild roster unavailable")
     panel.seenLegend:SetShown(#rows>0)
     panel.empty:SetShown(#rows==0)
     panel.empty:SetText(not storage and "Join a guild to build a roster." or not loaded and "Waiting for guild roster data..."
@@ -256,8 +317,8 @@ local function refresh()
     if storage and stamp then
         if type(storage.lastSeen)~="table" then storage.lastSeen={} end
         for _,name in ipairs(storage.members) do
-            local r=lookup(name)
-            if r and r.known and r.online then storage.lastSeen[r.key]=stamp end
+            local r,_,confirmed=lookup(name)
+            if confirmed and r and r.known and r.online then storage.lastSeen[r.key]=stamp end
         end
     end
     render()
@@ -267,13 +328,13 @@ local function activate(wanted)
     active=wanted;generation=generation+1;scheduled=false
     if wanted then
         events:RegisterEvent("GUILD_ROSTER_UPDATE");events:RegisterEvent("PLAYER_GUILD_UPDATE")
-        events:RegisterEvent("CLUB_MEMBER_PRESENCE_UPDATED")
+        for e in pairs(clubEvents) do events:RegisterEvent(e) end
         refresh()
         local fn=C_GuildInfo and C_GuildInfo.GuildRoster or GuildRoster
         safe(fn)
     else
         events:UnregisterEvent("GUILD_ROSTER_UPDATE");events:UnregisterEvent("PLAYER_GUILD_UPDATE")
-        events:UnregisterEvent("CLUB_MEMBER_PRESENCE_UPDATED")
+        for e in pairs(clubEvents) do events:UnregisterEvent(e) end
         index,loaded,currentScope={},false,nil
     end
 end
@@ -299,13 +360,53 @@ updateWatch=function(resample)
         if clockWatch then clockWatch:Cancel();clockWatch=nil end
         return
     end
-    if resample and within and previouslyActive then refresh() end
+    if resample and active and previouslyActive and (within or not loaded) then refresh() end
     if not clockWatch and C_Timer and C_Timer.NewTicker then
         clockWatch=C_Timer.NewTicker(30,function() updateWatch(true) end)
     end
 end
 function NE.GetRaidRosterIconSize()
     return math.floor(math.max(24,math.min(80,tonumber(db().iconSize) or 44))+.5)
+end
+local function remembered(key)
+    local v=db()[key]
+    if type(v)=="number" and v==v and v>-3000 and v<3000 then return v end
+end
+local function memoPosition(mini)
+    local left,top=safe(root.GetLeft,root),safe(root.GetTop,root)
+    local s,parent=safe(root.GetEffectiveScale,root),safe(UIParent.GetEffectiveScale,UIParent)
+    local pLeft,pTop=safe(UIParent.GetLeft,UIParent),safe(UIParent.GetTop,UIParent)
+    if type(left)~="number" or type(top)~="number" or type(s)~="number"
+        or type(parent)~="number" or parent<=0 or type(pTop)~="number" or type(pLeft)~="number" then return end
+    local prefix=mini and "icon" or "panel"
+    db()[prefix.."X"],db()[prefix.."Y"]=left*s/parent-pLeft,top*s/parent-pTop
+end
+local function anchor(mini,scale)
+    if sizing then return end
+    local prefix=mini and "icon" or "panel"
+    local x=remembered(prefix.."X") or remembered("panelX") or 80
+    local y=remembered(prefix.."Y") or remembered("panelY") or -160
+    local w,h=UIParent:GetWidth(),UIParent:GetHeight()
+    if type(w)=="number" and w>0 then x=math.max(0,math.min(x,w-root:GetWidth()*scale)) end
+    if type(h)=="number" and h>0 then y=math.min(0,math.max(y,-h+root:GetHeight()*scale)) end
+    root:ClearAllPoints()
+    root:SetPoint("TOPLEFT",UIParent,"TOPLEFT",x/scale,y/scale)
+end
+local function resizeContents(total,height)
+    local width=math.max(330,total-(rail:IsShown() and 298 or 8))
+    panel:SetSize(width,height)
+    rail:SetHeight(height)
+    local function rowGeometry(rows,parentWidth,start,footer)
+        local pitch=math.max(20,math.min(42,math.floor((height-start-footer)/PAGE)))
+        for i,b in ipairs(rows) do
+            b:ClearAllPoints();b:SetPoint("TOPLEFT",12,-start-(i-1)*pitch)
+            b:SetSize(parentWidth-24,pitch-1);b.rosterName:SetWidth(parentWidth-157)
+        end
+    end
+    rowGeometry(panel.rows,width,72,59)
+    rowGeometry(rail.rows,290,86,51)
+    panel.summary:SetWidth(width-24)
+    panel.empty:SetWidth(width-24)
 end
 local function layout()
     if not root then return end
@@ -318,12 +419,19 @@ local function layout()
     icon.rrPlate:SetSize(math.ceil(size*.66),math.ceil(size*.39))
     local font=STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
     icon.rrText:SetFont(font,math.max(9,math.floor(size*.34)),"OUTLINE")
-    local width,height=mini and size or (rail:IsShown() and 654 or 364),mini and size or 424
+    local side=rail:IsShown() and 298 or 8
+    local width=mini and size or math.max(330,math.min(710,remembered("panelWidth") or 356))+side
+    local height=mini and size or math.max(397,math.min(680,remembered("panelHeight") or 424))
+    root:SetResizable(not mini);root.grip:SetShown(not mini)
+    if not mini then root:SetResizeBounds(330+side,397,710+side,680) end
     root:SetSize(width,height)
     local w,h=UIParent:GetWidth(),UIParent:GetHeight()
+    local scale=1
     if plain(w) and plain(h) and type(w)=="number" and type(h)=="number" and w>100 and h>100 then
-        root:SetScale(math.min(1,(w-24)/width,(h-24)/height))
+        scale=math.min(1,(w-24)/width,(h-24)/height)
     end
+    root:SetScale(scale);anchor(mini,scale)
+    if not mini then resizeContents(width,height) end
     updateWatch(false)
     render()
 end
@@ -334,7 +442,11 @@ function NE.SetRaidRosterIconSize(size)
     if root and root:IsShown() and db().minimized then layout() end
 end
 local function collapse(on)
-    db().minimized=on
+    local d=db()
+    if d.minimized and not d.iconX or not d.minimized and not d.panelX then
+        memoPosition(d.minimized==true)
+    end
+    d.minimized=on
     selected=nil
     layout()
 end
@@ -344,12 +456,25 @@ local function make()
     root=CreateFrame("Frame","NEToolsRaidRosterWindow",UIParent)
     root:Hide();root:SetFrameStrata("HIGH");root:SetClampedToScreen(true);root:SetMovable(true)
     root:SetPoint("TOPLEFT",UIParent,"TOPLEFT",80,-160)
-    tinsert(UISpecialFrames,"NEToolsRaidRosterWindow")
-    root:SetScript("OnHide",function() updateWatch(false) end)
+    -- Do not add this persistent launcher to Escape's special frames.
+    root:SetScript("OnHide",function()
+        updateWatch(false)
+        if not (db().enabled and not root:IsShown()) then return end
+        local function keepLauncher()
+            if db().enabled and not root:IsShown() then
+                sizing=false;root:StopMovingOrSizing();db().minimized=true
+                root:Show();layout()
+            end
+        end
+        if C_Timer and C_Timer.After then C_Timer.After(0,keepLauncher) else keepLauncher() end
+    end)
     local function move(f)
         f:EnableMouse(true);f:RegisterForDrag("LeftButton")
         f:SetScript("OnDragStart",function() root:StartMoving() end)
-        f:SetScript("OnDragStop",function() root:StopMovingOrSizing() end)
+        f:SetScript("OnDragStop",function()
+            root:StopMovingOrSizing()
+            memoPosition(db().minimized==true);layout()
+        end)
     end
     panel=CreateFrame("Frame",nil,root,"BackdropTemplate")
     panel:SetPoint("TOPLEFT",0,0);panel:SetSize(356,424);theme.Surface(panel,.036,.031,.024)
@@ -366,7 +491,9 @@ local function make()
     if safe(C_Texture and C_Texture.GetAtlasInfo,"common-icon-settings") then gear:SetAtlas("common-icon-settings")
     else gear:SetTexture("Interface\\Buttons\\UI-OptionsButton") end
     panel.gear=g
+    g:ClearAllPoints();g:SetPoint("TOPRIGHT",-14,-9)
     panel.minimize=theme.Button(panel,"–",267,-9,34,function() collapse(true) end)
+    panel.minimize:ClearAllPoints();panel.minimize:SetPoint("RIGHT",g,"LEFT",-5,0)
     panel.rows=memberRows(panel,12,-72,332,function(r)
         if not rail:IsShown() then db().controls=true end
         selected=r.slot;layout()
@@ -374,6 +501,10 @@ local function make()
     panel.prev=theme.Button(panel,"Previous",12,-380,82,function() offset=offset-PAGE;render() end)
     panel.next=theme.Button(panel,"Next",263,-380,81,function() offset=offset+PAGE;render() end)
     panel.page=label(panel,12,104,-387,140,"");panel.page:SetJustifyH("CENTER")
+    panel.prev:ClearAllPoints();panel.prev:SetPoint("BOTTOMLEFT",12,17)
+    panel.next:ClearAllPoints();panel.next:SetPoint("BOTTOMRIGHT",-12,17)
+    panel.page:ClearAllPoints();panel.page:SetPoint("BOTTOM",0,26)
+    panel.seenLegend:ClearAllPoints();panel.seenLegend:SetPoint("BOTTOMLEFT",12,3)
     panel:EnableMouseWheel(true)
     panel:SetScript("OnMouseWheel",function(_,delta) offset=offset+(delta<0 and PAGE or -PAGE);render() end)
     rail=CreateFrame("Frame",nil,root,"BackdropTemplate")
@@ -389,9 +520,14 @@ local function make()
         local storage,scope=guildDB()
         local info=scope==currentScope and index[r.info.key]
         if not storage or not info or #storage.members>=LIMIT then return end
-        for _,entry in ipairs(storage.members) do
-            local current=lookup(entry)
-            if current and current.key==info.key or character(entry)==info.key then return end
+        for i,entry in ipairs(storage.members) do
+            local current,_,confirmed=lookup(entry)
+            if character(entry)==info.key or confirmed and current and current.key==info.key then return end
+            if not confirmed and current and current.key==info.key and character(entry)==info.short then
+                -- The officer chose an exact guild character for this
+                -- provisional name. Resolve it rather than adding a duplicate.
+                storage.members[i]=info.name;selected=i;render();return
+            end
         end
         storage.members[#storage.members+1]=info.name
         selected=#storage.members;render()
@@ -407,6 +543,10 @@ local function make()
         end
     end)
     rail.info=label(rail,10,12,-404,265,"")
+    rail.prev:ClearAllPoints();rail.prev:SetPoint("BOTTOMLEFT",12,22)
+    rail.next:ClearAllPoints();rail.next:SetPoint("BOTTOMLEFT",45,22)
+    rail.remove:ClearAllPoints();rail.remove:SetPoint("BOTTOMRIGHT",-12,22)
+    rail.info:ClearAllPoints();rail.info:SetPoint("BOTTOMLEFT",12,7)
     icon=theme.Button(root,"",0,0,44,function() collapse(false) end)
     icon:SetSize(44,44);move(icon)
     local cover=icon:CreateTexture(nil,"ARTWORK");cover:SetPoint("TOPLEFT",1,-1);cover:SetPoint("BOTTOMRIGHT",-1,1)
@@ -422,6 +562,26 @@ local function make()
         if GameTooltip then GameTooltip:SetOwner(self,"ANCHOR_RIGHT");GameTooltip:SetText("Open Raid Roster");GameTooltip:Show() end
     end)
     icon:SetScript("OnLeave",function() if GameTooltip then GameTooltip:Hide() end end)
+    local grip=CreateFrame("Button",nil,root)
+    grip:SetSize(16,16);grip:SetPoint("BOTTOMRIGHT",-1,1)
+    grip:SetFrameLevel(root:GetFrameLevel()+20)
+    local corner=grip:CreateTexture(nil,"OVERLAY");corner:SetAllPoints()
+    corner:SetTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
+    grip:SetScript("OnMouseDown",function(_,button)
+        if button~="LeftButton" or db().minimized or sizing then return end
+        sizing=true;root:StartSizing("BOTTOMRIGHT")
+    end)
+    grip:SetScript("OnMouseUp",function(_,button)
+        if button~="LeftButton" or not sizing then return end
+        root:StopMovingOrSizing();sizing=false
+        db().panelWidth=root:GetWidth()-(rail:IsShown() and 298 or 8)
+        db().panelHeight=root:GetHeight()
+        memoPosition(false);layout()
+    end)
+    root:SetScript("OnSizeChanged",function(_,w,h)
+        if sizing and w and h then resizeContents(w,h) end
+    end)
+    root.grip=grip
     root.details,root.options,root.minimizedIcon=panel,rail,icon
 end
 function NE.IsRaidRosterEnabled() return db().enabled==true end
@@ -435,10 +595,11 @@ function NE.SetRaidRosterEnabled(enabled)
     elseif root then root:Hide() end
 end
 events:SetScript("OnEvent",function(_,e,club)
-    if e=="CLUB_MEMBER_PRESENCE_UPDATED" then
+    if clubEvents[e] then
         local own=safe(C_Club and C_Club.GetGuildClubId)
         if not plain(club) or not plain(own) or not own or club~=own then return end
     end
-    if e=="PLAYER_LOGIN" then if NE.IsRaidRosterEnabled() then NE.OpenRaidRoster() end
+    if e=="PLAYER_LOGIN" or e=="PLAYER_ENTERING_WORLD" then
+        if NE.IsRaidRosterEnabled() then NE.OpenRaidRoster();updateEvent() end
     else updateEvent() end
 end)

@@ -768,6 +768,14 @@ RAID_CLASS_COLORS={MAGE={r=.25,g=.78,b=.92},PRIEST={r=1,g=1,b=1},DRUID={r=1,g=.4
 NEToolsPrivateRosterSeed={guild="Night Eternal",names={"Alpha","Beta","Gamma","Alpha"}}
 NEToolsRosterDB=nil
 function Frame:UnregisterEvent(e) if self.events then self.events[e]=nil end end
+function Frame:SetWordWrap(flag) self.wordWrap=flag end
+function Frame:SetResizable(flag) self.resizable=flag end
+function Frame:SetResizeBounds(w,h,maxW,maxH) self.bounds={w,h,maxW,maxH} end
+function Frame:StartSizing(point) self.startedSizing=point end
+function Frame:GetEffectiveScale() return self.scale or 1 end
+function Frame:GetLeft() return self.left or 0 end
+function Frame:GetTop() return self.top or 740 end
+function Frame:SetPoint(...) self.anchor={...} end
 function Frame:SetTextColor(r,g,b)self.color={r,g,b}end
 assert(loadfile("RaidRoster.lua"))("Autosplit",addon)
 local w=AutosplitMainWindow
@@ -853,6 +861,65 @@ eq(cache.lastSeen["alpha-home"],200020) -- belongs to Thursday's overnight windo
 stamp,minute,hour=200030,0,1;ticking.fn()
 eq(cache.lastSeen["alpha-home"],200020)
 date=priorDate;GetServerTime=nil
+-- Replay the user-facing failure: the legacy guild count includes cold
+-- rows, but Retail Communities provides the complete authoritative list.
+club=390
+local priorRosterCount=GetNumGuildMembers
+function GetNumGuildMembers()return #roster+1 end
+roster[1][2]=true
+Event("GUILD_ROSTER_UPDATE")
+eq(r.details.rows[1].rosterStatus:GetText(),"Online match")
+assert(r.details.summary:GetText():find("1 matches",1,true))
+Enum.ClubMemberPresence={Online=1,Offline=2,Away=3,Busy=4,OnlineMobile=5}
+local clubIDs={101,102,103}
+C_Club.GetClubMembers=function(id) eq(id,390);return clubIDs end
+C_Club.GetMemberInfo=function(id,member)
+    local ix=member-100
+    if ix==4 then return {name="Alpha-Other",guid="Player-4",classID=1,presence=1} end
+    local q=roster[ix]
+    if q then return {name=q[1],presence=q[4] and 5 or q[2] and (ix==1 and 3 or 1) or 2,
+        guid="Player-"..ix,classID=ix} end
+end
+C_CreatureInfo={GetClassInfo=function(id)return {classFile=roster[id][3]} end}
+local function clubEvent()
+ for _,f in ipairs(frames) do
+  if f.events and f.events.CLUB_MEMBER_PRESENCE_UPDATED then f:Fire("OnEvent","CLUB_MEMBER_PRESENCE_UPDATED",390,101) end
+ end
+end
+clubEvent()
+eq(r.details.rows[1].rosterStatus:GetText(),"Online")
+eq(r.details.rows[1].rosterName.color[1],.25)
+eq(r.details.rows[2].rosterStatus:GetText(),"Offline")
+eq(r.details.rows[1].rosterName.wordWrap,false)
+clubIDs={101,102,103,104};clubEvent()
+eq(r.details.rows[1].rosterStatus:GetText(),"Ambiguous")
+clubIDs={101,102,103};clubEvent()
+eq(r.details.rows[1].rosterStatus:GetText(),"Online")
+GetNumGuildMembers=priorRosterCount
+-- Drag the bottom-right corner, then move the minimized icon away.
+r.left,r.top=210,620
+r.grip:Fire("OnMouseDown","LeftButton")
+eq(r.startedSizing,"BOTTOMRIGHT")
+r:SetSize(810,545);r:Fire("OnSizeChanged",810,545)
+r.grip:Fire("OnMouseUp","LeftButton")
+eq(NEToolsRosterDB.panelWidth,512);eq(NEToolsRosterDB.panelHeight,545)
+eq(r.details.width,512)
+r.details.minimize:Fire("OnClick")
+assert(not r.grip:IsShown() and not r.resizable)
+r.left,r.top=335,440;r.minimizedIcon:Fire("OnDragStop")
+local savedIconX=NEToolsRosterDB.iconX
+assert(savedIconX~=NEToolsRosterDB.panelX)
+r.minimizedIcon:Fire("OnClick")
+assert(r.grip:IsShown() and r.resizable)
+eq(r.width,810);eq(r.height,545);eq(r.anchor[4],210)
+eq(NEToolsRosterDB.iconX,savedIconX)
+for _,name in ipairs(UISpecialFrames) do assert(name~="NEToolsRaidRosterWindow") end
+r:Hide()
+assert(r:IsShown() and r.minimizedIcon:IsShown(),"enabled RR cannot go missing")
+Event("PLAYER_ENTERING_WORLD")
+assert(r:IsShown() and r.minimizedIcon:IsShown(),"zone transition must preserve minimized state")
+r.minimizedIcon:Fire("OnClick")
+eq(r.width,810);eq(r.height,545);eq(r.anchor[4],210)
 guildOn=false;Event("PLAYER_GUILD_UPDATE")
 assert(r.details.empty:IsShown())
 w.rosterEnabled:SetChecked(false);w.rosterEnabled:Fire("OnClick")
